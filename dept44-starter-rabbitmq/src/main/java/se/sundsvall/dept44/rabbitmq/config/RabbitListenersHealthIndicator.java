@@ -31,8 +31,8 @@ import static java.util.Objects.nonNull;
  * Reports DOWN for each listener container that should be running but is not, under {@code stopped} with its queues,
  * and for each one that runs without a consumer on one of its queues, under {@code notConsuming} with those queues. The
  * containers are those in the registry, by listener id, and those the service declares as beans of its own, by bean
- * name. A container bean keeps Spring AMQP's fatal defaults, so it stops for good where a container in the registry
- * keeps trying.
+ * name, with a {@code bean:} prefix where a listener has the same id. A container bean keeps Spring AMQP's fatal
+ * defaults, so it stops for good where a container in the registry keeps trying.
  * <p>
  * A container runs without a consumer while the broker lacks its queue or refuses its login. It keeps trying, and
  * consumes once the queue or the user is back. Spring Boot's rabbit health only checks that a connection opens, and
@@ -156,19 +156,33 @@ class RabbitListenersHealthIndicator implements HealthIndicator, ApplicationList
 	}
 
 	/**
-	 * The containers in the registry, by listener id, and those the service declares as beans of its own, by bean name.
-	 * Prototype beans are left out rather than created.
+	 * The containers in the registry, by listener id, and those the service declares as beans of its own, by bean name,
+	 * with a {@code bean:} prefix where a listener has the same id. Prototype beans are left out rather than created.
 	 */
 	private Map<String, MessageListenerContainer> containers() {
-		final var beans = context.getBeansOfType(MessageListenerContainer.class, false, false);
-		final var containers = new HashMap<>(beans);
+		final var containers = new HashMap<String, MessageListenerContainer>();
 		for (final var id : registry.getListenerContainerIds()) {
 			final var container = registry.getListenerContainer(id);
 			if (nonNull(container)) {
 				containers.put(id, container);
 			}
 		}
+		final var beans = context.getBeansOfType(MessageListenerContainer.class, false, false);
+		for (final var bean : beans.entrySet()) {
+			containers.put(uniqueName(bean.getKey(), containers), bean.getValue());
+		}
 		return containers;
+	}
+
+	/**
+	 * The bean name, with a {@code bean:} prefix where a listener has the same id. The containers in the registry are not
+	 * beans, so a listener id may equal a bean name.
+	 */
+	private static String uniqueName(final String name, final Map<String, MessageListenerContainer> containers) {
+		if (containers.containsKey(name)) {
+			return "bean:" + name;
+		}
+		return name;
 	}
 
 	/**

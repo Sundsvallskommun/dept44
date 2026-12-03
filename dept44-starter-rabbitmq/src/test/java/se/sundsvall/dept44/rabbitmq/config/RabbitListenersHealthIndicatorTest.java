@@ -315,6 +315,24 @@ class RabbitListenersHealthIndicatorTest {
 		assertThat(health.getDetails()).containsExactly(Map.entry("stopped", Map.of("ownContainer", List.of("q.own"))));
 	}
 
+	/**
+	 * The containers in the registry are not beans, so a listener id may equal a bean name
+	 */
+	@Test
+	void aContainerBeanNamedAsAListenerIdShowsUnderItsBeanNameWithAPrefix() {
+		runningOn("q.a");
+		containers(Map.of("orders", running));
+		when(context.getBeansOfType(MessageListenerContainer.class, false, false)).thenReturn(Map.of("orders", container("q.own")));
+		indicator.onApplicationEvent(new ContextRefreshedEvent(context));
+
+		final var health = indicator.health();
+
+		assertThat(health.getStatus()).isEqualTo(Status.DOWN);
+		assertThat(health.getDetails()).containsOnly(
+			Map.entry("stopped", Map.of("bean:orders", List.of("q.own"))),
+			Map.entry("notConsuming", Map.of("orders", List.of("q.a"))));
+	}
+
 	@Test
 	void aRunningContainerBeanCountsAsAnyOther() {
 		runningOn("q.own");

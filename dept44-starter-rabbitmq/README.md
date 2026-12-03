@@ -314,7 +314,8 @@ customizer of the service's own. A container keeps trying, and consumes once the
 
 `rabbitListeners` in `/actuator/health` is DOWN for each container that should run but does not, under `stopped` with
 its queues, and for each one that runs without a consumer on one of its queues, under `notConsuming` with those
-queues. It counts the containers in the registry, by listener id, and the service's own container beans, by bean name.
+queues. It counts the containers in the registry, by listener id, and the service's own container beans, by bean name,
+with a `bean:` prefix where a listener has the same id.
 It is in neither the liveness nor the readiness group, so Kubernetes neither restarts the pod nor stops sending it
 requests, while Spring Boot Admin shows the service as DOWN. A container that is not started automatically does not
 count. `management.health.rabbit-listeners.enabled=false` turns it off, as any other health indicator.
@@ -335,8 +336,9 @@ count. `management.health.rabbit-listeners.enabled=false` turns it off, as any o
 - When a direct container's consumer is cancelled or its channel closes, the container starts it again, and only a
   missing queue or a failed connection says so. A restart that fails for another reason, such as a 403 once the user
   may no longer read the queue, leaves the queue counted as consumed, and `rabbitListeners` UP.
-- An exclusive consumer, `@RabbitListener(exclusive = true)`, gets no consumer on the queue on a standby replica, so
-  `rabbitListeners` is DOWN on every replica but the active one.
+- An exclusive consumer, `@RabbitListener(exclusive = true)`, gets no consumer on a classic queue on a standby
+  replica, so `rabbitListeners` is DOWN on every replica but the active one. A quorum queue does not enforce an
+  exclusive consumer, so there every replica consumes, and `rabbitListeners` is UP.
 - A container factory the service creates with `new`, outside the application context, gives its containers no event
   publisher. They publish no events, and show under `notConsuming` for good. Declare the factory as a bean.
 

@@ -22,11 +22,6 @@ import org.springframework.amqp.support.converter.MessageConverter;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
-import org.springframework.boot.amqp.autoconfigure.RabbitAutoConfiguration;
-import org.springframework.boot.amqp.autoconfigure.RabbitListenerRetrySettingsCustomizer;
-import org.springframework.boot.amqp.autoconfigure.RabbitProperties;
-import org.springframework.boot.amqp.autoconfigure.health.RabbitHealthContributorAutoConfiguration;
-import org.springframework.boot.amqp.health.RabbitHealthIndicator;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -36,6 +31,11 @@ import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.health.autoconfigure.contributor.CompositeHealthContributorConfiguration;
 import org.springframework.boot.health.autoconfigure.contributor.ConditionalOnEnabledHealthIndicator;
 import org.springframework.boot.health.contributor.HealthContributor;
+import org.springframework.boot.rabbitmq.autoconfigure.RabbitAutoConfiguration;
+import org.springframework.boot.rabbitmq.autoconfigure.RabbitListenerRetrySettingsCustomizer;
+import org.springframework.boot.rabbitmq.autoconfigure.RabbitProperties;
+import org.springframework.boot.rabbitmq.autoconfigure.health.RabbitHealthContributorAutoConfiguration;
+import org.springframework.boot.rabbitmq.health.RabbitHealthIndicator;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -266,8 +266,8 @@ class RabbitMqConfiguration {
 	 * Gets the registry through a provider: a bean that depends on the registry is started after it, whatever its phase.
 	 */
 	@Bean
-	RequestIdContainerInstaller dept44RequestIdContainerInstaller(final ObjectProvider<RabbitListenerEndpointRegistry> registry) {
-		return new RequestIdContainerInstaller(registry);
+	ListenerContainerInstaller dept44ListenerContainerInstaller(final ObjectProvider<RabbitListenerEndpointRegistry> registry) {
+		return new ListenerContainerInstaller(registry);
 	}
 
 	/**
@@ -277,15 +277,6 @@ class RabbitMqConfiguration {
 	@ConditionalOnEnabledHealthIndicator("rabbit-listeners")
 	RabbitListenersHealthIndicator rabbitListenersHealthIndicator(final ApplicationContext context, final RabbitListenerEndpointRegistry registry) {
 		return new RabbitListenersHealthIndicator(context, registry);
-	}
-
-	/**
-	 * Has the service restarted once a listener container stops for good. Not tied to the health indicator, so that
-	 * turning that off does not turn this off too.
-	 */
-	@Bean
-	StoppedListenerLiveness dept44StoppedListenerLiveness(final ApplicationContext context) {
-		return new StoppedListenerLiveness(context);
 	}
 
 	@Bean

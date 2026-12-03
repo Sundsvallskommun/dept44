@@ -11,11 +11,11 @@ import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.WebApplicationType;
-import org.springframework.boot.amqp.autoconfigure.RabbitAutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.boot.context.annotation.ImportCandidates;
 import org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration;
+import org.springframework.boot.rabbitmq.autoconfigure.RabbitAutoConfiguration;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Configuration;
@@ -29,8 +29,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RabbitMqAutoConfigurationImportFilterTest {
 
 	private static final String[] AUTO_CONFIGURATIONS = {
-		"org.springframework.boot.amqp.autoconfigure.RabbitAutoConfiguration",
-		"org.springframework.boot.amqp.autoconfigure.health.RabbitHealthContributorAutoConfiguration",
+		"org.springframework.boot.rabbitmq.autoconfigure.RabbitAutoConfiguration",
+		"org.springframework.boot.rabbitmq.autoconfigure.health.RabbitHealthContributorAutoConfiguration",
 		"se.sundsvall.dept44.rabbitmq.config.RabbitMqConfiguration",
 		"se.sundsvall.dept44.rabbitmq.config.RabbitMqDisabledConfiguration",
 		"org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration",

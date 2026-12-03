@@ -21,7 +21,7 @@ import static java.util.Objects.requireNonNull;
 public class RabbitMqAutoConfigurationImportFilter implements AutoConfigurationImportFilter, EnvironmentAware {
 
 	static final String ENABLED_PROPERTY = "dept44.rabbitmq.enabled";
-	static final String SPRING_BOOT_RABBIT_PACKAGE = "org.springframework.boot.amqp.autoconfigure.";
+	static final String SPRING_BOOT_RABBIT_PACKAGE = "org.springframework.boot.rabbitmq.autoconfigure.";
 	static final String ENABLED_CONFIGURATION = "se.sundsvall.dept44.rabbitmq.config.RabbitMqConfiguration";
 	static final String DISABLED_CONFIGURATION = "se.sundsvall.dept44.rabbitmq.config.RabbitMqDisabledConfiguration";
 

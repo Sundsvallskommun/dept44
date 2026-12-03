@@ -28,6 +28,7 @@ import org.springdoc.webmvc.api.OpenApiWebMvcResource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -120,6 +121,19 @@ class WebConfigurationTest {
 			final var inclusion = converter.getMapper().serializationConfig().getDefaultPropertyInclusion();
 			assertThat(inclusion.getValueInclusion()).isEqualTo(NON_NULL);
 			assertThat(inclusion.getContentInclusion()).isEqualTo(NON_NULL);
+		}
+
+		@Test
+		void jacksonYamlHttpMessageConverterWritesOnlyWhenYamlIsAskedFor() {
+			final var converter = webConfiguration.jacksonYamlHttpMessageConverter();
+
+			// A multipart file part has no content type of its own, and must be left to the Resource converter
+			assertThat(converter.canWrite(FileSystemResource.class, null)).isFalse();
+			assertThat(converter.canWrite(Map.class, null)).isFalse();
+			assertThat(converter.canWrite(Map.class, MediaType.ALL)).isFalse();
+			assertThat(converter.canWrite(Map.class, MediaType.APPLICATION_JSON)).isFalse();
+			assertThat(converter.canWrite(Map.class, APPLICATION_YAML)).isTrue();
+			assertThat(converter.canWrite(Map.class, APPLICATION_YML)).isTrue();
 		}
 
 		@Test

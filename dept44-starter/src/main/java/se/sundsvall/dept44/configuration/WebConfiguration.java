@@ -17,6 +17,7 @@ import org.springdoc.webmvc.api.OpenApiWebMvcResource;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
+import org.springframework.boot.http.converter.autoconfigure.ServerHttpMessageConvertersCustomizer;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -117,8 +118,18 @@ public class WebConfiguration implements WebMvcConfigurer {
 			.mediaType(TEXT_PLAIN.getSubtype(), TEXT_PLAIN);
 	}
 
+	/**
+	 * Replaces the server's default YAML converter, which supports only {@code application/yaml}, with one that also
+	 * supports {@code application/yml} and leaves out null values. It is registered for the server only, not as a converter
+	 * bean: Boot adds converter beans to the clients' converters too, where the multipart writer would use it to write file
+	 * parts as YAML.
+	 */
 	@Bean
-	JacksonYamlHttpMessageConverter jacksonYamlHttpMessageConverter() {
+	ServerHttpMessageConvertersCustomizer yamlServerHttpMessageConvertersCustomizer() {
+		return builder -> builder.withYamlConverter(jacksonYamlHttpMessageConverter());
+	}
+
+	static JacksonYamlHttpMessageConverter jacksonYamlHttpMessageConverter() {
 		final var builder = YAMLMapper.builder()
 			.changeDefaultPropertyInclusion(handler -> handler
 				.withValueInclusion(NON_NULL)

@@ -95,6 +95,8 @@ class ProblemExceptionHandlerTest {
 
 		when(httpServletRequest.getRequestURI()).thenReturn("/2281/resource");
 		when(httpServletRequest.getMethod()).thenReturn("GET");
+		// Spring 7.1 records 5xx errors on the request's observation context, which needs the servlet request
+		when(webRequest.getRequest()).thenReturn(httpServletRequest);
 	}
 
 	@AfterEach

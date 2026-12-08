@@ -19,6 +19,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
@@ -30,6 +31,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.converter.HttpMessageConverter;
+import org.springframework.http.converter.HttpMessageConverters;
+import org.springframework.http.converter.yaml.JacksonYamlHttpMessageConverter;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.web.servlet.config.annotation.ContentNegotiationConfigurer;
@@ -47,6 +51,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -111,15 +116,27 @@ class WebConfigurationTest {
 		}
 
 		@Test
-		void jacksonYamlHttpMessageConverterBean() {
-			final var converter = webConfiguration.jacksonYamlHttpMessageConverter();
+		void jacksonYamlHttpMessageConverter() {
+			final var converter = WebConfiguration.jacksonYamlHttpMessageConverter();
 
-			assertThat(converter).isNotNull();
 			assertThat(converter.getSupportedMediaTypes()).containsExactly(APPLICATION_YAML, APPLICATION_YML);
 
 			final var inclusion = converter.getMapper().serializationConfig().getDefaultPropertyInclusion();
 			assertThat(inclusion.getValueInclusion()).isEqualTo(NON_NULL);
 			assertThat(inclusion.getContentInclusion()).isEqualTo(NON_NULL);
+		}
+
+		@Test
+		void yamlServerHttpMessageConvertersCustomizer() {
+			final var builder = mock(HttpMessageConverters.ServerBuilder.class);
+			final var captor = ArgumentCaptor.forClass(HttpMessageConverter.class);
+
+			webConfiguration.yamlServerHttpMessageConvertersCustomizer().customize(builder);
+
+			verify(builder).withYamlConverter(captor.capture());
+			verifyNoMoreInteractions(builder);
+			assertThat(captor.getValue()).isInstanceOf(JacksonYamlHttpMessageConverter.class);
+			assertThat(captor.getValue().getSupportedMediaTypes()).containsExactly(APPLICATION_YAML, APPLICATION_YML);
 		}
 
 		@Test

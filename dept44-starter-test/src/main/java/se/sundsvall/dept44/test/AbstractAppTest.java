@@ -443,7 +443,7 @@ public abstract class AbstractAppTest {
 		}
 		if (nonNull(expectedResponseBinary)) {
 			// Compare as Binary
-			assertThat(expectedResponseBinary).isEqualTo(response.getBody());
+			assertThat(response.getBody()).isEqualTo(expectedResponseBinary);
 		}
 		if (expectedResponseBodyIsNull) {
 			assertThat(responseBody).isNull();

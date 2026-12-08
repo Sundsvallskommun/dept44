@@ -18,9 +18,7 @@ class EncodingUtilsTest {
 			Arguments.of("LÃ¶pande underhÃ¥ll", true),
 			Arguments.of("Uppdatering/fÃ¶rÃ¤ndring", true),
 			Arguments.of("VÃ¤xelfÃ¶rÃ¤ndring", true),
-			// spotless:off
-			Arguments.of("ÃÃÃÃ¥Ã¤Ã¶", true),
-			//spotless:on
+			Arguments.of("Ã\u0085ÃÃ\u0096Ã¥Ã¤Ã¶", true),
 			Arguments.of("Användarhantering", false),
 			Arguments.of("Ändring", false),
 			Arguments.of("Avbeställning", false),
@@ -57,9 +55,8 @@ class EncodingUtilsTest {
 			Arguments.of("Ö»", "Ö»"),
 			Arguments.of("på\u00a0\u00a0och", "på\u00a0\u00a0och"),
 			Arguments.of(null, null),
-			// spotless:off
-			Arguments.of("ÃÃÃÃ¥Ã¤Ã¶", "ÅÄÖåäö"));
-	}//spotless:on
+			Arguments.of("Ã\u0085Ã\u0084Ã\u0096Ã¥Ã¤Ã¶", "ÅÄÖåäö"));
+	}
 
 	@ParameterizedTest
 	@MethodSource("isDoubleEncodedUTF8ContentArguments")

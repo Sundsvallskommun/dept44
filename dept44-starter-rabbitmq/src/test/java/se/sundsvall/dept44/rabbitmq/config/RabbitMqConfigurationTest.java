@@ -1,6 +1,7 @@
 package se.sundsvall.dept44.rabbitmq.config;
 
 import com.rabbitmq.client.Channel;
+import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.ConnectException;
 import java.net.ProtocolException;
@@ -33,6 +34,8 @@ import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.amqp.rabbit.connection.ThreadChannelConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.amqp.rabbit.listener.AbstractMessageListenerContainer;
+import org.springframework.amqp.rabbit.listener.ListenerContainerConsumerFailedEvent;
+import org.springframework.amqp.rabbit.listener.QueuesNotAvailableException;
 import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistry;
 import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
 import org.springframework.amqp.rabbit.listener.adapter.AbstractAdaptableMessageListener;
@@ -42,16 +45,20 @@ import org.springframework.amqp.rabbit.retry.MessageRecoverer;
 import org.springframework.amqp.support.converter.MessageConverter;
 import org.springframework.amqp.support.converter.SimpleMessageConverter;
 import org.springframework.boot.SpringApplication;
-import org.springframework.boot.amqp.autoconfigure.RabbitAutoConfiguration;
-import org.springframework.boot.amqp.autoconfigure.RabbitListenerRetrySettingsCustomizer;
-import org.springframework.boot.amqp.autoconfigure.RabbitTemplateConfigurer;
-import org.springframework.boot.amqp.autoconfigure.SimpleRabbitListenerContainerFactoryConfigurer;
-import org.springframework.boot.amqp.autoconfigure.health.RabbitHealthContributorAutoConfiguration;
-import org.springframework.boot.amqp.health.RabbitHealthIndicator;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.autoconfigure.availability.ApplicationAvailabilityAutoConfiguration;
+import org.springframework.boot.availability.ApplicationAvailability;
+import org.springframework.boot.availability.AvailabilityChangeEvent;
+import org.springframework.boot.availability.LivenessState;
 import org.springframework.boot.health.contributor.CompositeHealthContributor;
 import org.springframework.boot.health.contributor.HealthIndicator;
 import org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration;
+import org.springframework.boot.rabbitmq.autoconfigure.RabbitAutoConfiguration;
+import org.springframework.boot.rabbitmq.autoconfigure.RabbitListenerRetrySettingsCustomizer;
+import org.springframework.boot.rabbitmq.autoconfigure.RabbitTemplateConfigurer;
+import org.springframework.boot.rabbitmq.autoconfigure.SimpleRabbitListenerContainerFactoryConfigurer;
+import org.springframework.boot.rabbitmq.autoconfigure.health.RabbitHealthContributorAutoConfiguration;
+import org.springframework.boot.rabbitmq.health.RabbitHealthIndicator;
 import org.springframework.boot.retry.RetryPolicySettings;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -136,6 +143,36 @@ class RabbitMqConfigurationTest {
 			.rootCause()
 			.isInstanceOf(IllegalStateException.class)
 			.hasMessageStartingWith("spring.rabbitmq.listener.simple.batch-size above 1 requires spring.rabbitmq.listener.simple.consumer-batch-enabled=true"));
+	}
+
+	@Test
+	void aBatchSizeOnTheListenerWithoutABatchListenerFailsTheStartup() {
+		// @RabbitListener(batchSize) overrides the factory's batch size, and leaves consumerBatchEnabled off
+		contextRunner.withUserConfiguration(BatchSizeListener.class)
+			.withPropertyValues("spring.rabbitmq.listener.simple.auto-startup=false")
+			.run(context -> assertThat(context).hasFailed()
+				.getFailure()
+				.rootCause()
+				.isInstanceOf(IllegalStateException.class)
+				.hasMessageStartingWith("Listener dept44.batch-size on queues [dept44.batch-size] has a batch size of 10, which requires consumerBatchEnabled on its container factory"));
+	}
+
+	@Test
+	void aBatchSizeOnAFactorySetUpInCodeWithoutABatchListenerFailsTheStartup() {
+		contextRunner.withUserConfiguration(BatchSizeFactory.class)
+			.withPropertyValues("spring.rabbitmq.listener.simple.auto-startup=false")
+			.run(context -> assertThat(context).hasFailed()
+				.getFailure()
+				.rootCause()
+				.isInstanceOf(IllegalStateException.class)
+				.hasMessageStartingWith("Listener dept44.factory-batch-size on queues [dept44.factory-batch-size] has a batch size of 2, which requires consumerBatchEnabled"));
+	}
+
+	@Test
+	void aBatchSizeOnABatchListenerStarts() {
+		contextRunner.withUserConfiguration(BatchSizeBatchListener.class)
+			.withPropertyValues("spring.rabbitmq.listener.simple.auto-startup=false", "spring.rabbitmq.listener.simple.consumer-batch-enabled=true")
+			.run(context -> assertThat(context).hasNotFailed());
 	}
 
 	@Test
@@ -230,20 +267,38 @@ class RabbitMqConfigurationTest {
 	}
 
 	@Test
-	void listenersReportTheirHealthAsRabbitListenersAndRestartTheApplicationOnceStoppedForGood() {
+	void listenersReportTheirHealthAsRabbitListeners() {
 		contextRunner.run(context -> assertThat(context).hasBean("rabbitListenersHealthIndicator")
-			.hasSingleBean(RabbitListenersHealthIndicator.class)
-			.hasSingleBean(StoppedListenerLiveness.class));
+			.hasSingleBean(RabbitListenersHealthIndicator.class));
 	}
 
 	@ParameterizedTest
 	@ValueSource(strings = {
 		"management.health.rabbit-listeners.enabled=false", "management.health.defaults.enabled=false"
 	})
-	void theListenersHealthCanBeTurnedOffButNotTheRestart(final String property) {
+	void theListenersHealthCanBeTurnedOff(final String property) {
 		contextRunner.withPropertyValues(property).run(context -> assertThat(context)
-			.doesNotHaveBean(RabbitListenersHealthIndicator.class)
-			.hasSingleBean(StoppedListenerLiveness.class));
+			.doesNotHaveBean(RabbitListenersHealthIndicator.class));
+	}
+
+	/**
+	 * As for a service that sets missing-queues-fatal back to true, and whose queue is then removed. Restarting the pod
+	 * would not help: it would fail its startup, and answer no REST calls, until the queue is back. A container in the
+	 * registry shows as stopped in rabbitListeners instead.
+	 */
+	@Test
+	void aListenerContainerStoppedForGoodLeavesTheApplicationLive() {
+		contextRunner.withConfiguration(AutoConfigurations.of(ApplicationAvailabilityAutoConfiguration.class)).run(context -> {
+			assertThat(context).hasNotFailed();
+			// As SpringApplication sets it once the application has started, which the context runner does not
+			AvailabilityChangeEvent.publish(context, LivenessState.CORRECT);
+			final var stopped = new SimpleMessageListenerContainer();
+
+			context.publishEvent(new ListenerContainerConsumerFailedEvent(stopped, "Consumer queue(s) not available",
+				new QueuesNotAvailableException("Cannot prepare queue for listener", new IOException("NOT_FOUND")), true));
+
+			assertThat(context.getBean(ApplicationAvailability.class).getLivenessState()).isEqualTo(LivenessState.CORRECT);
+		});
 	}
 
 	@Test
@@ -721,6 +776,38 @@ class RabbitMqConfigurationTest {
 
 		@RabbitListener(queues = "dept44.batch")
 		void batch(final List<Message> messages) {
+			// Never started
+		}
+	}
+
+	static class BatchSizeListener {
+
+		@RabbitListener(id = "dept44.batch-size", queues = "dept44.batch-size", batchSize = "10")
+		void listen(final String payload) {
+			// Never started
+		}
+	}
+
+	static class BatchSizeBatchListener {
+
+		@RabbitListener(id = "dept44.batch-size", queues = "dept44.batch-size", batchSize = "10")
+		void listen(final List<Message> messages) {
+			// Never started
+		}
+	}
+
+	static class BatchSizeFactory {
+
+		@Bean
+		SimpleRabbitListenerContainerFactory rabbitListenerContainerFactory(final SimpleRabbitListenerContainerFactoryConfigurer configurer, final ConnectionFactory connectionFactory) {
+			final var factory = new SimpleRabbitListenerContainerFactory();
+			configurer.configure(factory, connectionFactory);
+			factory.setBatchSize(2);
+			return factory;
+		}
+
+		@RabbitListener(id = "dept44.factory-batch-size", queues = "dept44.factory-batch-size")
+		void listen(final String payload) {
 			// Never started
 		}
 	}

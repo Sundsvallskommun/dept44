@@ -6,9 +6,11 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -44,6 +46,7 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.testcontainers.containers.Container.ExecResult;
 import org.testcontainers.rabbitmq.RabbitMQContainer;
 import se.sundsvall.dept44.rabbitmq.Dept44RabbitPublisher;
 import se.sundsvall.dept44.rabbitmq.OutgoingMessage;
@@ -475,7 +478,7 @@ class RabbitMqBrokerTest {
 
 				// The consumer is back on its queue, which also tells that the queue is up again
 				await().atMost(Duration.ofSeconds(30))
-					.until(() -> BROKER.execInContainer("rabbitmqctl", "list_consumers", "-q", "queue_name").getStdout().contains(LISTENED_QUEUE));
+					.until(() -> execInBroker("rabbitmqctl", "list_consumers", "-q", "queue_name").getStdout().contains(LISTENED_QUEUE));
 				// Whatever an earlier test left in the queue has reached the listener by now
 				Listener.SEEN.clear();
 				context.getBean(Dept44RabbitPublisher.class).publish(OutgoingMessage.to(EXCHANGE, LISTENED_ROUTING_KEY).withPayload(new Payload("after the restart")));
@@ -500,7 +503,29 @@ class RabbitMqBrokerTest {
 		final var command = new String[arguments.length + 1];
 		command[0] = "rabbitmqctl";
 		System.arraycopy(arguments, 0, command, 1, arguments.length);
-		assertThat(BROKER.execInContainer(command).getExitCode()).isZero();
+		assertThat(execInBroker(command).getExitCode()).isZero();
+	}
+
+	/**
+	 * The Docker client reuses a pooled connection, which Docker Desktop's named pipe may have closed while a test waited
+	 * on the broker. Docker then gives no response to the request that creates the exec, so the command has not run, and
+	 * one more try on a new connection is safe.
+	 */
+	private static ExecResult execInBroker(final String... command) throws Exception {
+		try {
+			return BROKER.execInContainer(command);
+		} catch (final RuntimeException exception) {
+			if (!causedByNoHttpResponse(exception)) {
+				throw exception;
+			}
+			return BROKER.execInContainer(command);
+		}
+	}
+
+	private static boolean causedByNoHttpResponse(final Throwable throwable) {
+		// By name, since the exception is a class of the Docker client's shaded HTTP client
+		return Stream.iterate(throwable, Objects::nonNull, Throwable::getCause)
+			.anyMatch(cause -> "NoHttpResponseException".equals(cause.getClass().getSimpleName()));
 	}
 
 	/**
@@ -554,10 +579,11 @@ class RabbitMqBrokerTest {
 	 * A memory alarm, as when the broker runs low on memory: a high watermark of one byte. Off sets the default back.
 	 */
 	private static void memoryAlarm(final boolean on) throws Exception {
-		final var result = on
-			? BROKER.execInContainer("rabbitmqctl", "set_vm_memory_high_watermark", "absolute", "1")
-			: BROKER.execInContainer("rabbitmqctl", "set_vm_memory_high_watermark", "0.6");
-		assertThat(result.getExitCode()).isZero();
+		if (on) {
+			rabbitmqctl("set_vm_memory_high_watermark", "absolute", "1");
+		} else {
+			rabbitmqctl("set_vm_memory_high_watermark", "0.6");
+		}
 	}
 
 	private static void run(final Consumer<ApplicationContext> test) {

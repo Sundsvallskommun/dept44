@@ -12,17 +12,15 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
-import org.jspecify.annotations.Nullable;
 import org.slf4j.MDC;
 import org.springdoc.webmvc.api.OpenApiWebMvcResource;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
+import org.springframework.boot.http.converter.autoconfigure.ServerHttpMessageConvertersCustomizer;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.core.ResolvableType;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -120,23 +118,23 @@ public class WebConfiguration implements WebMvcConfigurer {
 			.mediaType(TEXT_PLAIN.getSubtype(), TEXT_PLAIN);
 	}
 
+	/**
+	 * Replaces the server's default YAML converter, which supports only {@code application/yaml}, with one that also
+	 * supports {@code application/yml} and leaves out null values. It is registered for the server only, not as a converter
+	 * bean: Boot adds converter beans to the clients' converters too, where the multipart writer would use it to write file
+	 * parts as YAML.
+	 */
 	@Bean
-	JacksonYamlHttpMessageConverter jacksonYamlHttpMessageConverter() {
+	ServerHttpMessageConvertersCustomizer yamlServerHttpMessageConvertersCustomizer() {
+		return builder -> builder.withYamlConverter(jacksonYamlHttpMessageConverter());
+	}
+
+	static JacksonYamlHttpMessageConverter jacksonYamlHttpMessageConverter() {
 		final var builder = YAMLMapper.builder()
 			.changeDefaultPropertyInclusion(handler -> handler
 				.withValueInclusion(NON_NULL)
 				.withContentInclusion(NON_NULL));
-		final var yamlConverter = new JacksonYamlHttpMessageConverter(builder) {
-			@Override
-			public boolean canWrite(final ResolvableType targetType, final Class<?> valueClass, final @Nullable MediaType mediaType) {
-				// Write YAML only when YAML is asked for. Without a concrete media type a Jackson converter accepts any type,
-				// and since Spring 7.1 the multipart writer tries this bean before the Resource converter for a file part
-				return Optional.ofNullable(mediaType)
-					.filter(MediaType::isConcrete)
-					.map(type -> super.canWrite(targetType, valueClass, type))
-					.orElse(false);
-			}
-		};
+		final var yamlConverter = new JacksonYamlHttpMessageConverter(builder);
 		yamlConverter.setSupportedMediaTypes(List.of(APPLICATION_YAML, APPLICATION_YML));
 		return yamlConverter;
 	}

@@ -63,7 +63,10 @@
 		<!-- Dependency versions -->
 		<commons-lang3.version>3.22.0</commons-lang3.version>
 		<logbook.version>4.2.0</logbook.version>
-		<springdoc.version>3.2.0</springdoc.version>
+		<!-- 3.2.1 is the release built on Spring Boot 4.2. It moves to swagger-core 3.0.0: Jackson 3 mappers, and the swagger-*-jakarta
+			artifacts renamed to swagger-*. No dept44 code uses swagger-core's Json/Json31 mappers directly. The generated spec may change
+			for some models (acronym getters such as getETag(), explicit @JsonProperty names), so a service may need to update its OpenAPI baseline -->
+		<springdoc.version>3.2.1</springdoc.version>
 		<spring-cloud.version>2026.0.0</spring-cloud.version>
 		<!-- Ahead of Spring Boot 4.1.1 (7.4.5) for HHH-20882: 7.4.9+ stops logging the MariaDB password in HHH10001005. Remove when spring-boot.version reaches 4.1.2 -->
 		<hibernate.version>7.4.17.Final</hibernate.version>

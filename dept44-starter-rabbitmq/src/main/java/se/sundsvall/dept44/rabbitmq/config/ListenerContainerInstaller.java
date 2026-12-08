@@ -8,6 +8,7 @@ import org.springframework.amqp.core.AcknowledgeMode;
 import org.springframework.amqp.core.MessagePostProcessor;
 import org.springframework.amqp.rabbit.listener.AbstractMessageListenerContainer;
 import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistry;
+import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
 import org.springframework.amqp.rabbit.listener.adapter.AbstractAdaptableMessageListener;
 import org.springframework.amqp.rabbit.listener.api.ChannelAwareBatchMessageListener;
 import org.springframework.beans.factory.ObjectProvider;
@@ -29,8 +30,10 @@ import org.springframework.context.SmartLifecycle;
  * for it.
  * <p>
  * It also warns about a listener whose messages never reach the dead letter queue after an outage, see
- * {@link #warnIfPutBackUncounted}, and fails the startup for a channel-transacted container while the publisher
- * confirms are on, see {@link RabbitMqConfiguration#requireNoTransactionWithConfirms}.
+ * {@link #warnIfPutBackUncounted}. It fails the startup for a channel-transacted container while the publisher confirms
+ * are on, see {@link RabbitMqConfiguration#requireNoTransactionWithConfirms}, and for a simple container that would
+ * settle several messages together, see
+ * {@link RabbitMqConfiguration#requireEachMessageSettledOnItsOwn(SimpleMessageListenerContainer)}.
  * <p>
  * The error handler and the reply post-processors are set here rather than on the container factory, which has no
  * getter for them: setting one there would replace the service's. Nor has the factory a setter for the fatal login.
@@ -56,6 +59,9 @@ class ListenerContainerInstaller implements SmartLifecycle {
 			.forEach(container -> {
 				RabbitMqConfiguration.requireNoTransactionWithConfirms(container.isChannelTransacted(), container.getConnectionFactory(),
 					"Listener %s on queues %s".formatted(container.getListenerId(), Arrays.toString(container.getQueueNames())));
+				if (container instanceof final SimpleMessageListenerContainer simpleContainer) {
+					RabbitMqConfiguration.requireEachMessageSettledOnItsOwn(simpleContainer);
+				}
 				wrapErrorHandler(container);
 				addReplyHeaders(container);
 				warnIfPutBackUncounted(container);

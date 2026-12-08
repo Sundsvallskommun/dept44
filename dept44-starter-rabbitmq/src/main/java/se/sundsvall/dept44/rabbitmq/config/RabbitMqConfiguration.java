@@ -2,6 +2,7 @@ package se.sundsvall.dept44.rabbitmq.config;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.Executors;
 import org.aopalliance.aop.Advice;
@@ -15,10 +16,12 @@ import org.springframework.amqp.rabbit.connection.AbstractConnectionFactory;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistry;
+import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
 import org.springframework.amqp.rabbit.retry.MessageRecoverer;
 import org.springframework.amqp.support.converter.DefaultJacksonJavaTypeMapper;
 import org.springframework.amqp.support.converter.JacksonJsonMessageConverter;
 import org.springframework.amqp.support.converter.MessageConverter;
+import org.springframework.beans.DirectFieldAccessor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
@@ -143,12 +146,14 @@ class RabbitMqConfiguration {
 	 * becomes of a message wrongly there.
 	 * <p>
 	 * Fails the startup for a simple container that would settle several messages together, see
-	 * {@link #requireEachMessageSettledOnItsOwn}.
+	 * {@link #requireEachMessageSettledOnItsOwn(RabbitProperties.SimpleContainer)}.
 	 * <p>
 	 * Whether the log advice goes in depends on the acknowledge mode, and the startup check on the batch size. Both are
 	 * read from {@code spring.rabbitmq.listener.*}, since a factory has no getters for them. A factory the service sets up
-	 * in code with another acknowledge mode, or a batch size above one, is not seen. Its listeners still get
-	 * {@link ListenerLogAdvice}, whose lines may then be wrong, and the startup does not fail for the batch size.
+	 * in code with another acknowledge mode is not seen, and its listeners still get {@link ListenerLogAdvice}, whose lines
+	 * may then be wrong. A batch size set in code, on the factory or with {@code @RabbitListener(batchSize)}, fails the
+	 * startup later, as {@link ListenerContainerInstaller} looks at each container, see
+	 * {@link #requireEachMessageSettledOnItsOwn(SimpleMessageListenerContainer)}.
 	 */
 	@Bean
 	static BeanPostProcessor dept44RequestIdListenerAdvisor(final Environment environment) {
@@ -201,6 +206,23 @@ class RabbitMqConfiguration {
 		if (!simple.isConsumerBatchEnabled() && requireNonNullElse(simple.getBatchSize(), 1) > 1) {
 			throw new IllegalStateException("spring.rabbitmq.listener.simple.batch-size above 1 requires spring.rabbitmq.listener.simple.consumer-batch-enabled=true. "
 				+ "Without it, a failed message puts back the messages handled before it, with a basic.nack that RabbitMQ does not count against x-delivery-limit");
+		}
+	}
+
+	/**
+	 * The same as {@link #requireEachMessageSettledOnItsOwn(RabbitProperties.SimpleContainer)}, for a container as it ends
+	 * up. Its batch size may also come from the factory set up in code, or from {@code @RabbitListener(batchSize)}, which
+	 * overrides the factory's and leaves {@code consumerBatchEnabled} as the factory has it. The container has no getter
+	 * for
+	 * its batch size, so it is read from the field.
+	 */
+	static void requireEachMessageSettledOnItsOwn(final SimpleMessageListenerContainer container) {
+		final var batchSize = (Integer) new DirectFieldAccessor(container).getPropertyValue("batchSize");
+		if (!container.isConsumerBatchEnabled() && requireNonNullElse(batchSize, 1) > 1) {
+			throw new IllegalStateException(("Listener %s on queues %s has a batch size of %d, which requires consumerBatchEnabled on its container factory, "
+				+ "such as spring.rabbitmq.listener.simple.consumer-batch-enabled=true. "
+				+ "Without it, a failed message puts back the messages handled before it, with a basic.nack that RabbitMQ does not count against x-delivery-limit")
+				.formatted(container.getListenerId(), Arrays.toString(container.getQueueNames()), batchSize));
 		}
 	}
 

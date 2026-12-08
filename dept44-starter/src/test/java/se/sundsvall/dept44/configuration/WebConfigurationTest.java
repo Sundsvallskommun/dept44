@@ -19,6 +19,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
@@ -28,9 +29,11 @@ import org.springdoc.webmvc.api.OpenApiWebMvcResource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
-import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.converter.HttpMessageConverter;
+import org.springframework.http.converter.HttpMessageConverters;
+import org.springframework.http.converter.yaml.JacksonYamlHttpMessageConverter;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.web.servlet.config.annotation.ContentNegotiationConfigurer;
@@ -112,10 +115,9 @@ class WebConfigurationTest {
 		}
 
 		@Test
-		void jacksonYamlHttpMessageConverterBean() {
-			final var converter = webConfiguration.jacksonYamlHttpMessageConverter();
+		void jacksonYamlHttpMessageConverter() {
+			final var converter = WebConfiguration.jacksonYamlHttpMessageConverter();
 
-			assertThat(converter).isNotNull();
 			assertThat(converter.getSupportedMediaTypes()).containsExactly(APPLICATION_YAML, APPLICATION_YML);
 
 			final var inclusion = converter.getMapper().serializationConfig().getDefaultPropertyInclusion();
@@ -124,16 +126,16 @@ class WebConfigurationTest {
 		}
 
 		@Test
-		void jacksonYamlHttpMessageConverterWritesOnlyWhenYamlIsAskedFor() {
-			final var converter = webConfiguration.jacksonYamlHttpMessageConverter();
+		void yamlServerHttpMessageConvertersCustomizer() {
+			final var builder = Mockito.mock(HttpMessageConverters.ServerBuilder.class);
+			final var captor = ArgumentCaptor.forClass(HttpMessageConverter.class);
 
-			// A multipart file part has no content type of its own, and must be left to the Resource converter
-			assertThat(converter.canWrite(FileSystemResource.class, null)).isFalse();
-			assertThat(converter.canWrite(Map.class, null)).isFalse();
-			assertThat(converter.canWrite(Map.class, MediaType.ALL)).isFalse();
-			assertThat(converter.canWrite(Map.class, MediaType.APPLICATION_JSON)).isFalse();
-			assertThat(converter.canWrite(Map.class, APPLICATION_YAML)).isTrue();
-			assertThat(converter.canWrite(Map.class, APPLICATION_YML)).isTrue();
+			webConfiguration.yamlServerHttpMessageConvertersCustomizer().customize(builder);
+
+			verify(builder).withYamlConverter(captor.capture());
+			verifyNoMoreInteractions(builder);
+			assertThat(captor.getValue()).isInstanceOf(JacksonYamlHttpMessageConverter.class);
+			assertThat(captor.getValue().getSupportedMediaTypes()).containsExactly(APPLICATION_YAML, APPLICATION_YML);
 		}
 
 		@Test

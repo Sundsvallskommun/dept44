@@ -51,6 +51,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -127,7 +128,7 @@ class WebConfigurationTest {
 
 		@Test
 		void yamlServerHttpMessageConvertersCustomizer() {
-			final var builder = Mockito.mock(HttpMessageConverters.ServerBuilder.class);
+			final var builder = mock(HttpMessageConverters.ServerBuilder.class);
 			final var captor = ArgumentCaptor.forClass(HttpMessageConverter.class);
 
 			webConfiguration.yamlServerHttpMessageConvertersCustomizer().customize(builder);

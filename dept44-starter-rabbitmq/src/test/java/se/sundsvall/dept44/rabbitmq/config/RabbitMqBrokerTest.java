@@ -1,5 +1,6 @@
 package se.sundsvall.dept44.rabbitmq.config;
 
+import com.github.dockerjava.zerodep.shaded.org.apache.hc.core5.http.NoHttpResponseException;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.time.Duration;
@@ -523,9 +524,9 @@ class RabbitMqBrokerTest {
 	}
 
 	private static boolean causedByNoHttpResponse(final Throwable throwable) {
-		// By name, since the exception is a class of the Docker client's shaded HTTP client
+		// The Docker client's own HTTP client, shaded into the transport Testcontainers uses
 		return Stream.iterate(throwable, Objects::nonNull, Throwable::getCause)
-			.anyMatch(cause -> "NoHttpResponseException".equals(cause.getClass().getSimpleName()));
+			.anyMatch(NoHttpResponseException.class::isInstance);
 	}
 
 	/**

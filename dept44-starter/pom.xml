@@ -114,6 +114,11 @@
 			<groupId>io.github.resilience4j</groupId>
 			<artifactId>resilience4j-spring-boot4</artifactId>
 		</dependency>
+		<!-- AspectJ, required by Resilience4j to apply annotations such as @CircuitBreaker -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-aspectj</artifactId>
+		</dependency>
 		<!-- Commons lang 3 -->
 		<dependency>
 			<groupId>org.apache.commons</groupId>

@@ -7,6 +7,7 @@ import net.javacrumbs.shedlock.spring.ExtendedLockConfigurationExtractor;
 import net.javacrumbs.shedlock.spring.annotation.EnableSchedulerLock;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.task.TaskSchedulingAutoConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.EnableAspectJAutoProxy;
@@ -25,7 +26,10 @@ import org.springframework.scheduling.annotation.EnableScheduling;
  * @see JdbcTemplateLockProvider
  * @see EnableSchedulerLock
  */
-@AutoConfiguration
+// Before Spring Boot's TaskSchedulingAutoConfiguration: it only creates the taskScheduler bean if scheduling is already
+// enabled. Sorted by name, this class would come after it, and scheduled tasks would run on Spring's single-thread
+// fallback executor with every spring.task.scheduling.* property ignored.
+@AutoConfiguration(before = TaskSchedulingAutoConfiguration.class)
 @ComponentScan(basePackages = "se.sundsvall.dept44.scheduling")
 @EnableScheduling
 @EnableSchedulerLock(defaultLockAtMostFor = "PT2M")

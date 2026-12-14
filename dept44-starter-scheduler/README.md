@@ -140,6 +140,30 @@ scheduler:
     maximum-execution-time: "PT2M"
 ```
 
+### Thread pool
+
+The starter enables scheduling, so a service does not need its own `@EnableScheduling`. Scheduled tasks run on Spring
+Boot's `taskScheduler`, which has one thread unless you configure more. With one thread, a task that runs for a long
+time delays every other task in the service. Set `spring.task.scheduling.pool.size` to the number of tasks that may run
+at the same time, for example one thread per task:
+
+```yaml
+spring:
+  task:
+    scheduling:
+      pool:
+        size: 2
+```
+
+The other `spring.task.scheduling.*` properties, such as `thread-name-prefix` and `shutdown.await-termination`, apply as
+well. A service that defines its own `TaskScheduler` or `ScheduledExecutorService` bean runs its tasks there instead,
+and these properties do not apply. With `spring.threads.virtual.enabled=true`, each run gets its own virtual thread and
+`pool.size` has no effect.
+
+`taskScheduler` is also a `TaskExecutor`. A service that injects an `Executor`, `TaskExecutor` or `AsyncTaskExecutor`
+without a qualifier finds more than one bean and fails to start. Add a qualifier, such as
+`@Qualifier("applicationTaskExecutor")`.
+
 ## Contributing
 
 Contributions are appreciated.

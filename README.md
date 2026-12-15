@@ -84,8 +84,9 @@ masking methods, and the opt-in framework-level masker in `dept44-starter-logbac
 check is a *verifier*: a header and the JWKS URLs of its issuer. A servlet filter verifies the signature, expiry and
 not-before of every verifier's JWT, and its issuer and audience when configured; all verifiers must pass. The JWT must
 have an expiry. A missing, invalid or expired JWT gives `401` with a problem response; if the keys can't be fetched, or
-can't be fetched again yet, the response is `503`. Nothing from the JWT is passed on to the application, and nothing is
-put into the security context. The filter is off by default and is not available in WebFlux services.
+can't be fetched again yet, the response is `503`. Nothing is put into the security context; what a service can read of
+a verified JWT is described under [The caller, from a verified JWT](#the-caller-from-a-verified-jwt). The filter is off
+by default and is not available in WebFlux services.
 
 A typical use is an API gateway that adds a signed JWT to every request it forwards; the service then rejects requests
 that bypass the gateway:
@@ -121,6 +122,9 @@ Per verifier, under `dept44.jwt-verification.verifiers.<name>`:
 | `algorithms`      | `RS256` | Accepted signature algorithms (`RS*`, `PS*`, `ES*`)                                                                               |
 | `connect-timeout` | `5s`    | Connect timeout when fetching the keys, for the worst case (100 ms to 5 min)                                                      |
 | `read-timeout`    | `10s`   | Read timeout when fetching the keys, for the worst case (100 ms to 5 min)                                                         |
+| `required`        | `true`  | `false` lets a request without the header through unverified. A header that is present must still verify                          |
+| `identifier.claim` |        | If set, the claim that names the caller: its value becomes the request's `Identifier`. A verified JWT without it gives `401`      |
+| `identifier.type` | `adAccount` | What the claim's value is: `adAccount` or `partyId`                                                                           |
 
 A signature only proves whose keys signed the JWT. Keys that belong to one issuer only, such as a gateway's own
 certificate, need nothing more. Entra ID signs the tokens of every tenant with the same keys, even at a tenant's own key URL, so a verifier for
@@ -133,6 +137,44 @@ ad:
     - https://login.microsoftonline.com/<tenant-id>/discovery/v2.0/keys
   issuer: https://login.microsoftonline.com/<tenant-id>/v2.0
 ```
+
+#### The caller, from a verified JWT
+
+`X-Sent-By` is written by the caller, so a service that reads `Identifier` knows who the caller says it is, not who it
+is. A verifier with `identifier.claim` sets the request's `Identifier` from the verified JWT instead, and a value sent
+in `X-Sent-By` is then ignored:
+
+```yaml
+dept44:
+  jwt-verification:
+    enabled: true
+    verifiers:
+      gateway:
+        header-name: x-jwt-assertion
+        jwk-set-uris:
+          - https://<gateway>/jwks
+      person:
+        header-name: x-jwt-ad
+        jwk-set-uris:
+          - https://<identity-provider>/keys
+        issuer: https://<identity-provider>
+        audiences[0]: <the audience this service is registered as>
+        required: false
+        identifier:
+          claim: preferred_username
+```
+
+Only one verifier can name the caller. Give it `issuer` and `audiences`: a token the identity provider issued for
+another service is signed with the same keys, and is refused only because of its audience.
+
+With `required: false` a request without the header is not verified by that verifier, and its `Identifier` is still
+the one from `X-Sent-By`. That keeps callers that can't send the JWT working, and means the service must decide which
+callers it still takes at their word. Two request attributes tell them apart:
+
+|                     Request attribute                     |                                           Holds                                            |
+|-----------------------------------------------------------|--------------------------------------------------------------------------------------------|
+| `JwtVerificationFilter.VERIFIED_IDENTIFIER_ATTRIBUTE`      | The name of the verifier whose JWT named the caller. Absent: the caller is only claimed    |
+| `JwtVerificationFilter.jwtAttribute("<verifier name>")`    | The `Jwt` that verifier verified, e.g. to read which application a gateway forwarded for   |
 
 Mind placeholders whose variable may be unset. `issuer: ${ISSUER:}` stops startup, since a set issuer must not be
 blank. `audiences: ${AUDIENCES:}` can't be told apart from no audiences, so it turns the audience check off: don't give

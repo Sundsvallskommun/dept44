@@ -14,6 +14,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.validation.annotation.Validated;
+import se.sundsvall.dept44.support.Identifier;
 
 /**
  * Verification of signed JWTs that incoming requests carry in headers, e.g. one that an API gateway adds to every
@@ -27,7 +28,8 @@ import org.springframework.validation.annotation.Validated;
  *                      mappings, they are relative to {@code spring.mvc.servlet.path}. Unlike the built-in ones, they
  *                      are matched on the path alone, whichever handler serves it
  * @param verifiers     the JWTs to verify, by name. A map rather than a list, so that a profile can override one
- *                      verifier's settings without repeating the others. Every verifier must pass
+ *                      verifier's settings without repeating the others. Every verifier must pass; one that is not
+ *                      required passes a request without its header
  */
 @Validated
 @ConfigurationProperties(prefix = JwtVerificationProperties.PREFIX)
@@ -57,6 +59,11 @@ public record JwtVerificationProperties(
 	 * @param connectTimeout connect timeout when fetching the keys, default 5 seconds. Set for the worst case: the keys
 	 *                       are refreshed ahead of expiry, so a slow endpoint rarely holds up a request
 	 * @param readTimeout    read timeout when fetching the keys, default 10 seconds
+	 * @param required       whether a request without the header is rejected, default {@code true}. {@code false} lets
+	 *                       such a request through unverified, for a JWT only some callers send; a header that is
+	 *                       present must still verify, so a JWT that is wrong or expired never falls back to no JWT
+	 * @param identifier     if set, the verified JWT names the caller: the claim becomes the request's
+	 *                       {@link Identifier}, in place of the one a caller claims in {@code X-Sent-By}
 	 */
 	public record Verifier(
 		@NotBlank String headerName,
@@ -66,6 +73,21 @@ public record JwtVerificationProperties(
 		@DefaultValue List<String> excludedPaths,
 		@DefaultValue("RS256") @NotEmpty List<@NotNull SignatureAlgorithm> algorithms,
 		@DefaultValue("5s") @NotNull @DurationMin(millis = 100) @DurationMax(minutes = 5) Duration connectTimeout,
-		@DefaultValue("10s") @NotNull @DurationMin(millis = 100) @DurationMax(minutes = 5) Duration readTimeout) {
+		@DefaultValue("10s") @NotNull @DurationMin(millis = 100) @DurationMax(minutes = 5) Duration readTimeout,
+		@DefaultValue("true") boolean required,
+		@Valid Identity identifier) {
+	}
+
+	/**
+	 * The caller a verified JWT names.
+	 *
+	 * @param claim the claim that holds the caller, e.g. {@code preferred_username}. A verified JWT without it is
+	 *              rejected, since it names no one
+	 * @param type  what the claim's value is, default {@code AD_ACCOUNT}. {@code CUSTOM} is refused at startup: it has
+	 *              no type name of its own to pass on
+	 */
+	public record Identity(
+		@NotBlank String claim,
+		@DefaultValue("AD_ACCOUNT") @NotNull Identifier.Type type) {
 	}
 }

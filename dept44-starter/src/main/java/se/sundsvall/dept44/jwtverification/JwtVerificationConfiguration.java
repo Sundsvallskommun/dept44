@@ -19,6 +19,7 @@ import org.springframework.web.util.pattern.PathPatternParser;
 import org.zalando.logbook.HeaderFilter;
 import org.zalando.logbook.core.HeaderFilters;
 import se.sundsvall.dept44.jwtverification.JwtVerificationProperties.Verifier;
+import se.sundsvall.dept44.support.Identifier;
 import tools.jackson.databind.json.JsonMapper;
 
 import static jakarta.servlet.DispatcherType.REQUEST;
@@ -40,7 +41,8 @@ public class JwtVerificationConfiguration {
 
 	/**
 	 * After dept44's request id, identifier and municipality id filters (orders 1 and 2), so that a rejection is logged
-	 * with the request id. The secure Logbook filter runs before, so rejected requests are still payload-logged.
+	 * with the request id, and so that a caller named by a verified JWT replaces the one read from {@code X-Sent-By}.
+	 * The secure Logbook filter runs before, so rejected requests are still payload-logged.
 	 */
 	static final int FILTER_ORDER = 3;
 
@@ -55,6 +57,7 @@ public class JwtVerificationConfiguration {
 	FilterRegistrationBean<JwtVerificationFilter> jwtVerificationFilter(final JwtVerificationProperties properties, final Environment environment, final JsonMapper jsonMapper,
 		final DispatcherServlet dispatcherServlet) {
 		requireDistinctHeaders(properties);
+		requireOneIdentifier(properties);
 
 		final var builtIn = JwtVerificationExclusions.builtIn(environment);
 		final var excluded = JwtVerificationExclusions.configured(environment, properties.excludedPaths());
@@ -66,8 +69,14 @@ public class JwtVerificationConfiguration {
 				final var verifier = entry.getValue();
 				final var verifierExcluded = JwtVerificationExclusions.configured(environment, verifier.excludedPaths());
 				LOGGER.info("JWT verifier '{}' verifies header '{}' with the keys at {}, except for {}", name, verifier.headerName(), verifier.jwkSetUris(), verifierExcluded);
+				if (!verifier.required()) {
+					LOGGER.info("JWT verifier '{}' is not required: a request without header '{}' is not verified by it", name, verifier.headerName());
+				}
+				if (verifier.identifier() != null) {
+					LOGGER.info("JWT verifier '{}' names the caller from claim '{}'", name, verifier.identifier().claim());
+				}
 				final var decoder = JwtVerificationDecoders.create(name, verifier);
-				return new JwtVerifier(name, verifier.headerName(), parse(verifierExcluded), decoder.jwtDecoder(), decoder.keySource());
+				return new JwtVerifier(name, verifier.headerName(), parse(verifierExcluded), decoder.jwtDecoder(), decoder.keySource(), verifier.required(), verifier.identifier());
 			})
 			.toList();
 
@@ -103,6 +112,24 @@ public class JwtVerificationConfiguration {
 			if (other != null) {
 				throw new IllegalStateException("JWT verifiers '%s' and '%s' both verify header '%s'; each verifier needs a header of its own"
 					.formatted(other, name, verifier.headerName()));
+			}
+		});
+	}
+
+	/**
+	 * A request has one caller, so only one verifier may name it. The type has to be one with a name of its own.
+	 */
+	private static void requireOneIdentifier(final JwtVerificationProperties properties) {
+		final var naming = properties.verifiers().entrySet().stream()
+			.filter(entry -> entry.getValue().identifier() != null)
+			.toList();
+		if (naming.size() > 1) {
+			throw new IllegalStateException("JWT verifiers %s all set identifier; only one verifier can name the caller"
+				.formatted(naming.stream().map(entry -> "'" + entry.getKey() + "'").toList()));
+		}
+		naming.forEach(entry -> {
+			if (entry.getValue().identifier().type() == Identifier.Type.CUSTOM) {
+				throw new IllegalStateException("%s.verifiers.%s.identifier.type must not be CUSTOM".formatted(JwtVerificationProperties.PREFIX, entry.getKey()));
 			}
 		});
 	}

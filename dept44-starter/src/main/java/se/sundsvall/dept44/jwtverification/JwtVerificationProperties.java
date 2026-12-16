@@ -62,8 +62,9 @@ public record JwtVerificationProperties(
 	 * @param required       whether a request without the header is rejected, default {@code true}. {@code false} lets
 	 *                       such a request through unverified, for a JWT only some callers send; a header that is
 	 *                       present must still verify, so a JWT that is wrong or expired never falls back to no JWT
-	 * @param identifier     if set, the verified JWT names the caller: the claim becomes the request's
-	 *                       {@link Identifier}, in place of the one a caller claims in {@code X-Sent-By}
+	 * @param identity       if set, the verified JWT names the caller: the claim becomes the request's
+	 *                       {@link Identifier}, in place of the one a caller claims in {@code X-Sent-By}. The verifier
+	 *                       then authenticates the caller, so {@code issuer} and {@code audiences} must be set too
 	 */
 	public record Verifier(
 		@NotBlank String headerName,
@@ -75,14 +76,16 @@ public record JwtVerificationProperties(
 		@DefaultValue("5s") @NotNull @DurationMin(millis = 100) @DurationMax(minutes = 5) Duration connectTimeout,
 		@DefaultValue("10s") @NotNull @DurationMin(millis = 100) @DurationMax(minutes = 5) Duration readTimeout,
 		@DefaultValue("true") boolean required,
-		@Valid Identity identifier) {
+		@Valid Identity identity) {
 	}
 
 	/**
 	 * The caller a verified JWT names.
 	 *
-	 * @param claim the claim that holds the caller, e.g. {@code preferred_username}. A verified JWT without it is
-	 *              rejected, since it names no one
+	 * @param claim the claim that holds the caller. Its value is used as it is, so it must be what callers send in
+	 *              {@code X-Sent-By} for the type, e.g. the account name {@code joe01doe} and not a user principal name
+	 *              or an email address. A verified JWT where the claim is missing, blank or not a string is rejected,
+	 *              since it names no one
 	 * @param type  what the claim's value is, default {@code AD_ACCOUNT}. {@code CUSTOM} is refused at startup: it has
 	 *              no type name of its own to pass on
 	 */

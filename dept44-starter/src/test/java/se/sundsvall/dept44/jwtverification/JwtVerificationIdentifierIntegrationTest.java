@@ -16,6 +16,7 @@ import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
 import java.time.Instant;
 import java.util.Date;
+import java.util.List;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
@@ -55,7 +56,7 @@ import static org.springframework.http.MediaType.TEXT_PLAIN_VALUE;
 	"dept44.jwt-verification.verifiers.person.issuer=https://idp.example",
 	"dept44.jwt-verification.verifiers.person.audiences[0]=this-service",
 	"dept44.jwt-verification.verifiers.person.required=false",
-	"dept44.jwt-verification.verifiers.person.identifier.claim=preferred_username"
+	"dept44.jwt-verification.verifiers.person.identity.claim=preferred_username"
 })
 @AutoConfigureWebTestClient
 @ActiveProfiles("junit")
@@ -100,35 +101,35 @@ class JwtVerificationIdentifierIntegrationTest {
 	void aVerifiedJwtNamesTheCaller() {
 		caller(personJwt("joe01doe"), null)
 			.expectStatus().isOk()
-			.expectBody(String.class).isEqualTo("joe01doe as AD_ACCOUNT, verified by person, forwarded for some-application");
+			.expectBody(String.class).isEqualTo("joe01doe as AD_ACCOUNT, verified, forwarded for some-application");
 	}
 
 	@Test
 	void theJwtGoesBeforeWhoTheCallerClaimsToBe() {
 		caller(personJwt("joe01doe"), "someone-else; type=adAccount")
 			.expectStatus().isOk()
-			.expectBody(String.class).isEqualTo("joe01doe as AD_ACCOUNT, verified by person, forwarded for some-application");
+			.expectBody(String.class).isEqualTo("joe01doe as AD_ACCOUNT, verified, forwarded for some-application");
 	}
 
 	@Test
 	void theNameIsTakenWithoutTheSpaceAroundIt() {
 		caller(personJwt(" joe01doe "), null)
 			.expectStatus().isOk()
-			.expectBody(String.class).isEqualTo("joe01doe as AD_ACCOUNT, verified by person, forwarded for some-application");
+			.expectBody(String.class).isEqualTo("joe01doe as AD_ACCOUNT, verified, forwarded for some-application");
 	}
 
 	@Test
 	void withoutTheJwtTheCallerIsWhoItClaimsToBeAndTheServiceCanTell() {
 		caller(null, "someone-else; type=adAccount")
 			.expectStatus().isOk()
-			.expectBody(String.class).isEqualTo("someone-else as AD_ACCOUNT, verified by no one, forwarded for some-application");
+			.expectBody(String.class).isEqualTo("someone-else as AD_ACCOUNT, not verified, forwarded for some-application");
 	}
 
 	@Test
 	void withoutEitherThereIsNoCaller() {
 		caller(null, null)
 			.expectStatus().isOk()
-			.expectBody(String.class).isEqualTo("no one, verified by no one, forwarded for some-application");
+			.expectBody(String.class).isEqualTo("no one, not verified, forwarded for some-application");
 	}
 
 	/**
@@ -140,10 +141,10 @@ class JwtVerificationIdentifierIntegrationTest {
 		for (var i = 0; i < 20; i++) {
 			caller(personJwt("joe01doe"), null)
 				.expectStatus().isOk()
-				.expectBody(String.class).isEqualTo("joe01doe as AD_ACCOUNT, verified by person, forwarded for some-application");
+				.expectBody(String.class).isEqualTo("joe01doe as AD_ACCOUNT, verified, forwarded for some-application");
 			caller(null, null)
 				.expectStatus().isOk()
-				.expectBody(String.class).isEqualTo("no one, verified by no one, forwarded for some-application");
+				.expectBody(String.class).isEqualTo("no one, not verified, forwarded for some-application");
 		}
 	}
 
@@ -183,7 +184,15 @@ class JwtVerificationIdentifierIntegrationTest {
 		final var withoutTheClaim = jwt(IDP_KEY, IDP_KEY_ID, inFifteenMinutes(), claims -> claims.issuer(IDP).audience(AUDIENCE));
 
 		assertRejected(caller(withoutTheClaim, "someone-else; type=adAccount"), "JWT is not valid")
-			.jsonPath("$.detail").isEqualTo("The JWT in header 'x-person-jwt' has no claim 'preferred_username' to name the caller");
+			.jsonPath("$.detail").isEqualTo("The JWT in header 'x-person-jwt' does not name the caller: claim 'preferred_username' is missing, blank or not a string");
+	}
+
+	@Test
+	void aJwtWhoseClaimIsAListIsRejectedRatherThanTurnedIntoAName() {
+		final var withAList = jwt(IDP_KEY, IDP_KEY_ID, inFifteenMinutes(), claims -> claims.issuer(IDP).audience(AUDIENCE).claim(CLAIM, List.of("joe01doe", "jane11dane")));
+
+		assertRejected(caller(withAList, null), "JWT is not valid")
+			.jsonPath("$.detail").isEqualTo("The JWT in header 'x-person-jwt' does not name the caller: claim 'preferred_username' is missing, blank or not a string");
 	}
 
 	@Test
@@ -266,8 +275,8 @@ class JwtVerificationIdentifierIntegrationTest {
 	}
 
 	/**
-	 * Says what a service can know of a request that passed: who the caller is, whether a verified JWT says so or only
-	 * the caller itself, and which application the gateway forwarded the request for.
+	 * Says what a service can know of a request that passed: who the caller is, whether that is verified or only what
+	 * the caller says of itself, and which application the gateway forwarded the request for.
 	 */
 	@RestController
 	static class CallerController {
@@ -275,12 +284,11 @@ class JwtVerificationIdentifierIntegrationTest {
 		@GetMapping(path = "/caller", produces = TEXT_PLAIN_VALUE)
 		String caller(final HttpServletRequest request) {
 			final var identifier = Identifier.get();
-			final var verifiedBy = request.getAttribute(JwtVerificationFilter.VERIFIED_IDENTIFIER_ATTRIBUTE);
 			final var gateway = (Jwt) request.getAttribute(JwtVerificationFilter.jwtAttribute("gateway"));
 
-			return "%s, verified by %s, forwarded for %s".formatted(
+			return "%s, %s, forwarded for %s".formatted(
 				identifier == null ? "no one" : identifier.getValue() + " as " + identifier.getType(),
-				verifiedBy == null ? "no one" : verifiedBy,
+				Identifier.getVerified().isPresent() ? "verified" : "not verified",
 				gateway == null ? "no application" : gateway.getSubject());
 		}
 	}

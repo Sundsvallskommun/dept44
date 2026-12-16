@@ -57,7 +57,7 @@ public class JwtVerificationConfiguration {
 	FilterRegistrationBean<JwtVerificationFilter> jwtVerificationFilter(final JwtVerificationProperties properties, final Environment environment, final JsonMapper jsonMapper,
 		final DispatcherServlet dispatcherServlet) {
 		requireDistinctHeaders(properties);
-		requireOneIdentifier(properties);
+		requireOneIdentity(properties);
 
 		final var builtIn = JwtVerificationExclusions.builtIn(environment);
 		final var excluded = JwtVerificationExclusions.configured(environment, properties.excludedPaths());
@@ -72,11 +72,11 @@ public class JwtVerificationConfiguration {
 				if (!verifier.required()) {
 					LOGGER.info("JWT verifier '{}' is not required: a request without header '{}' is not verified by it", name, verifier.headerName());
 				}
-				if (verifier.identifier() != null) {
-					LOGGER.info("JWT verifier '{}' names the caller from claim '{}'", name, verifier.identifier().claim());
+				if (verifier.identity() != null) {
+					LOGGER.info("JWT verifier '{}' names the caller from claim '{}'", name, verifier.identity().claim());
 				}
 				final var decoder = JwtVerificationDecoders.create(name, verifier);
-				return new JwtVerifier(name, verifier.headerName(), parse(verifierExcluded), decoder.jwtDecoder(), decoder.keySource(), verifier.required(), verifier.identifier());
+				return new JwtVerifier(name, verifier.headerName(), parse(verifierExcluded), decoder.jwtDecoder(), decoder.keySource(), verifier.required(), verifier.identity());
 			})
 			.toList();
 
@@ -117,19 +117,34 @@ public class JwtVerificationConfiguration {
 	}
 
 	/**
-	 * A request has one caller, so only one verifier may name it. The type has to be one with a name of its own.
+	 * A request has one caller, so only one verifier may name it, and the type has to be one with a name of its own.
+	 * <p>
+	 * That verifier authenticates the caller, which a valid signature alone does not do. It must be told which issuer the
+	 * JWT is from, since keys shared between issuers would let any of them name the caller, and that the JWT was issued
+	 * for this service, since one issued for another service would name the caller here too. An audience left empty by
+	 * a variable that is not set turns that check off without a word, so the service does not start without both.
 	 */
-	private static void requireOneIdentifier(final JwtVerificationProperties properties) {
+	private static void requireOneIdentity(final JwtVerificationProperties properties) {
 		final var naming = properties.verifiers().entrySet().stream()
-			.filter(entry -> entry.getValue().identifier() != null)
+			.filter(entry -> entry.getValue().identity() != null)
 			.toList();
 		if (naming.size() > 1) {
-			throw new IllegalStateException("JWT verifiers %s all set identifier; only one verifier can name the caller"
+			throw new IllegalStateException("JWT verifiers %s all set identity; only one verifier can name the caller"
 				.formatted(naming.stream().map(entry -> "'" + entry.getKey() + "'").toList()));
 		}
 		naming.forEach(entry -> {
-			if (entry.getValue().identifier().type() == Identifier.Type.CUSTOM) {
-				throw new IllegalStateException("%s.verifiers.%s.identifier.type must not be CUSTOM".formatted(JwtVerificationProperties.PREFIX, entry.getKey()));
+			final var key = "%s.verifiers.%s".formatted(JwtVerificationProperties.PREFIX, entry.getKey());
+			final var verifier = entry.getValue();
+			if (verifier.identity().type() == Identifier.Type.CUSTOM) {
+				throw new IllegalStateException("%s.identity.type must not be CUSTOM".formatted(key));
+			}
+			if (verifier.issuer() == null) {
+				throw new IllegalStateException("%s.issuer must be set, since the verifier names the caller: without it any issuer whose keys the verifier accepts can name the caller"
+					.formatted(key));
+			}
+			if (verifier.audiences().isEmpty()) {
+				throw new IllegalStateException("%s.audiences must be set, since the verifier names the caller: without it a JWT issued for another service names the caller here too"
+					.formatted(key));
 			}
 		});
 	}

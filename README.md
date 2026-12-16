@@ -112,19 +112,19 @@ dept44:
 
 Per verifier, under `dept44.jwt-verification.verifiers.<name>`:
 
-|     Property      | Default |                                                            Description                                                            |
-|-------------------|---------|-----------------------------------------------------------------------------------------------------------------------------------|
-| `header-name`     |         | Required. The header that holds the JWT. Each verifier needs a header of its own                                                  |
-| `jwk-set-uris`    |         | Required. The issuer's JWKS URLs, `https` only (`http` to `localhost`, `127.0.0.1` and `[::1]` is allowed); their keys are merged |
-| `issuer`          |         | If set (not blank), the JWT's `iss` must equal it. Needed when the keys are shared, as with Entra ID                              |
-| `audiences`       |         | If set, the JWT's `aud` must contain one of them                                                                                  |
-| `excluded-paths`  |         | Path patterns this verifier doesn't check, on top of the global ones                                                              |
-| `algorithms`      | `RS256` | Accepted signature algorithms (`RS*`, `PS*`, `ES*`)                                                                               |
-| `connect-timeout` | `5s`    | Connect timeout when fetching the keys, for the worst case (100 ms to 5 min)                                                      |
-| `read-timeout`    | `10s`   | Read timeout when fetching the keys, for the worst case (100 ms to 5 min)                                                         |
-| `required`        | `true`  | `false` lets a request without the header through unverified. A header that is present must still verify                          |
-| `identifier.claim` |        | If set, the claim that names the caller: its value becomes the request's `Identifier`. A verified JWT without it gives `401`      |
-| `identifier.type` | `adAccount` | What the claim's value is: `adAccount` or `partyId`                                                                           |
+|     Property      |   Default   |                                                            Description                                                            |
+|-------------------|-------------|-----------------------------------------------------------------------------------------------------------------------------------|
+| `header-name`     |             | Required. The header that holds the JWT. Each verifier needs a header of its own                                                  |
+| `jwk-set-uris`    |             | Required. The issuer's JWKS URLs, `https` only (`http` to `localhost`, `127.0.0.1` and `[::1]` is allowed); their keys are merged |
+| `issuer`          |             | If set (not blank), the JWT's `iss` must equal it. Needed when the keys are shared, as with Entra ID                              |
+| `audiences`       |             | If set, the JWT's `aud` must contain one of them                                                                                  |
+| `excluded-paths`  |             | Path patterns this verifier doesn't check, on top of the global ones                                                              |
+| `algorithms`      | `RS256`     | Accepted signature algorithms (`RS*`, `PS*`, `ES*`)                                                                               |
+| `connect-timeout` | `5s`        | Connect timeout when fetching the keys, for the worst case (100 ms to 5 min)                                                      |
+| `read-timeout`    | `10s`       | Read timeout when fetching the keys, for the worst case (100 ms to 5 min)                                                         |
+| `required`        | `true`      | `false` lets a request without the header through unverified. A header that is present must still verify                          |
+| `identity.claim`  |             | If set, the claim that names the caller: its value becomes the request's `Identifier`. Needs `issuer` and `audiences`             |
+| `identity.type`   | `adAccount` | What the claim's value is: `adAccount` or `partyId`                                                                               |
 
 A signature only proves whose keys signed the JWT. Keys that belong to one issuer only, such as a gateway's own
 certificate, need nothing more. Entra ID signs the tokens of every tenant with the same keys, even at a tenant's own key URL, so a verifier for
@@ -141,8 +141,8 @@ ad:
 #### The caller, from a verified JWT
 
 `X-Sent-By` is written by the caller, so a service that reads `Identifier` knows who the caller says it is, not who it
-is. A verifier with `identifier.claim` sets the request's `Identifier` from the verified JWT instead, and a value sent
-in `X-Sent-By` is then ignored:
+is. A verifier with `identity.claim` sets the request's `Identifier` from the verified JWT instead, and a value sent in
+`X-Sent-By` is then ignored:
 
 ```yaml
 dept44:
@@ -160,21 +160,43 @@ dept44:
         issuer: https://<identity-provider>
         audiences[0]: <the audience this service is registered as>
         required: false
-        identifier:
-          claim: preferred_username
+        identity:
+          claim: <the claim that holds the account name>
 ```
 
-Only one verifier can name the caller. Give it `issuer` and `audiences`: a token the identity provider issued for
-another service is signed with the same keys, and is refused only because of its audience.
+Such a verifier authenticates the caller, and a valid signature is not enough for that. The service does not start
+unless the verifier has both of these, and only one verifier can name the caller:
+
+- `issuer`. Where keys are shared between issuers, as between the tenants of Entra ID, any of them could otherwise
+  name the caller.
+- `audiences`. A JWT the identity provider issued for another service is signed with the same keys, and is refused
+  only because of its audience. Without it, that service could pass a person's JWT on and act as the person here.
+  `audiences: ${AUDIENCES:}` with the variable unset is empty, and stops the service from starting too.
+
+The claim's value is used as it is, and is passed on in `X-Sent-By` to the services this one calls. It therefore has
+to hold what callers send in `X-Sent-By` for the type: for `adAccount` the account name, e.g. `joe01doe`, and not a
+user principal name or an email address. In Entra ID `preferred_username` is one of those, and is documented as a
+value that can change and must not be used for authorization. A claim that holds anything but a string, such as a
+list, is not turned into one: the JWT is rejected with `401`, as is one where the claim is missing or blank.
 
 With `required: false` a request without the header is not verified by that verifier, and its `Identifier` is still
 the one from `X-Sent-By`. That keeps callers that can't send the JWT working, and means the service must decide which
-callers it still takes at their word. Two request attributes tell them apart:
+callers it still takes at their word. The `Identifier` says which of the two it is:
 
-|                     Request attribute                     |                                           Holds                                            |
-|-----------------------------------------------------------|--------------------------------------------------------------------------------------------|
-| `JwtVerificationFilter.VERIFIED_IDENTIFIER_ATTRIBUTE`      | The name of the verifier whose JWT named the caller. Absent: the caller is only claimed    |
-| `JwtVerificationFilter.jwtAttribute("<verifier name>")`    | The `Jwt` that verifier verified, e.g. to read which application a gateway forwarded for   |
+```java
+// The caller, only if a verified JWT named it. Empty for a caller that is only claimed in X-Sent-By
+final Optional<Identifier> caller = Identifier.getVerified();
+```
+
+Use it wherever a decision must not rest on what a caller says of itself. `Identifier.get()` returns the caller
+either way. Whether the caller is verified travels with the `Identifier`, so it is known in an `@Async` method too. It
+is not sent on in `X-Sent-By`: the next service has to verify the caller for itself.
+
+Each verified JWT is also a request attribute, e.g. to read which application a gateway forwarded the request for:
+
+|                    Request attribute                    |              Holds               |
+|---------------------------------------------------------|----------------------------------|
+| `JwtVerificationFilter.jwtAttribute("<verifier name>")` | The `Jwt` that verifier verified |
 
 Mind placeholders whose variable may be unset. `issuer: ${ISSUER:}` stops startup, since a set issuer must not be
 blank. `audiences: ${AUDIENCES:}` can't be told apart from no audiences, so it turns the audience check off: don't give

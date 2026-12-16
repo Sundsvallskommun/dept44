@@ -20,6 +20,7 @@ import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.security.oauth2.jwt.JwtValidationException;
 import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.util.pattern.PathPattern;
+import se.sundsvall.dept44.jwtverification.JwtVerificationProperties.Identity;
 import se.sundsvall.dept44.problem.Problem;
 import se.sundsvall.dept44.support.Identifier;
 import tools.jackson.databind.json.JsonMapper;
@@ -48,9 +49,8 @@ import static org.springframework.util.StringUtils.hasText;
  * <li>each verified JWT, as the request attribute {@link #jwtAttribute(String)} names for its verifier, e.g. to tell
  * which application a gateway forwarded the request for;</li>
  * <li>the caller, as the request's {@link Identifier}, when a verifier is configured to name it from a claim. It
- * replaces the one read from {@code X-Sent-By}, which any caller can write, and the request attribute
- * {@link #VERIFIED_IDENTIFIER_ATTRIBUTE} then holds the verifier's name. Without that attribute the
- * {@link Identifier} is still only what the caller claimed.</li>
+ * replaces the one read from {@code X-Sent-By}, which any caller can write, and is marked as verified:
+ * {@link Identifier#getVerified()} gives it, and gives nothing for a caller that is only claimed.</li>
  * </ul>
  */
 public class JwtVerificationFilter extends OncePerRequestFilter {
@@ -59,16 +59,9 @@ public class JwtVerificationFilter extends OncePerRequestFilter {
 	static final String TITLE_INVALID = "JWT is not valid";
 	static final String TITLE_UNVERIFIED = "JWT could not be verified";
 	static final String DETAIL_MISSING = "Header '%s' is missing";
-	static final String DETAIL_NAMES_NO_ONE = "The JWT in header '%s' has no claim '%s' to name the caller";
+	static final String DETAIL_NAMES_NO_ONE = "The JWT in header '%s' does not name the caller: claim '%s' is missing, blank or not a string";
 	static final String DETAIL_KEYS_UNAVAILABLE = "The keys to verify the JWT in header '%s' could not be fetched";
 	static final String DETAIL_KEYS_RATE_LIMITED = "The keys to verify the JWT in header '%s' were fetched moments ago and can not be fetched again yet";
-
-	/**
-	 * Request attribute that holds the name of the verifier whose JWT named the caller. Present only when the request's
-	 * {@link Identifier} comes from a verified JWT rather than from {@code X-Sent-By}. A constant expression, so that a
-	 * service reading it does not load this class, and with it Spring Security's JWT support.
-	 */
-	public static final String VERIFIED_IDENTIFIER_ATTRIBUTE = "se.sundsvall.dept44.jwtverification.verifiedIdentifier";
 
 	private static final String JWT_ATTRIBUTE_PREFIX = "se.sundsvall.dept44.jwtverification.jwt.";
 
@@ -132,11 +125,12 @@ public class JwtVerificationFilter extends OncePerRequestFilter {
 		}
 
 		// Only now, when every verifier has passed: a request that is rejected names no one
-		final var named = name(request, verified);
+		exposeJwts(request, verified);
+		final var identified = identify(verified);
 		try {
 			chain.doFilter(request, response);
 		} finally {
-			if (named) {
+			if (identified) {
 				// dept44's identifier filter clears it too, but only where that filter is registered
 				Identifier.remove();
 			}
@@ -144,26 +138,39 @@ public class JwtVerificationFilter extends OncePerRequestFilter {
 	}
 
 	/**
-	 * Hands the verified JWTs to the service, and sets the caller from the one that names it.
+	 * Hands each verified JWT to the service, as the request attribute {@link #jwtAttribute(String)} names.
+	 */
+	private static void exposeJwts(final HttpServletRequest request, final List<Verified> verified) {
+		verified.forEach(entry -> request.setAttribute(jwtAttribute(entry.verifier().name()), entry.jwt()));
+	}
+
+	/**
+	 * Sets the caller from the JWT of the verifier that is configured to name it, marked as verified.
 	 *
 	 * @return whether the request's {@link Identifier} was set here
 	 */
-	private static boolean name(final HttpServletRequest request, final List<Verified> verified) {
-		var named = false;
+	private static boolean identify(final List<Verified> verified) {
 		for (final var entry : verified) {
-			final var verifier = entry.verifier();
-			request.setAttribute(jwtAttribute(verifier.name()), entry.jwt());
-
-			final var identity = verifier.identifier();
+			final var identity = entry.verifier().identity();
 			if (identity != null) {
 				Identifier.set(Identifier.create()
 					.withType(identity.type())
-					.withValue(entry.jwt().getClaimAsString(identity.claim()).strip()));
-				request.setAttribute(VERIFIED_IDENTIFIER_ATTRIBUTE, verifier.name());
-				named = true;
+					.withValue(caller(entry.jwt(), identity))
+					.withVerified(true));
+				return true;
 			}
 		}
-		return named;
+		return false;
+	}
+
+	/**
+	 * A claim that holds anything but a string is not turned into one: a list would become a name of its own, and show
+	 * up in the data rather than on the first request.
+	 *
+	 * @return the caller the JWT names, or {@code null} if the claim is missing, blank or not a string
+	 */
+	private static String caller(final Jwt jwt, final Identity identity) {
+		return jwt.getClaim(identity.claim()) instanceof final String name && hasText(name) ? name.strip() : null;
 	}
 
 	private record Verified(JwtVerifier verifier, Jwt jwt) {
@@ -177,10 +184,10 @@ public class JwtVerificationFilter extends OncePerRequestFilter {
 	 */
 	private record Outcome(Jwt jwt, boolean rejected) {
 
-		static final Outcome REJECTED = new Outcome(null, true);
+		static final Outcome REQUEST_REJECTED = new Outcome(null, true);
 
 		/** The verifier is not required and the request has no header for it. */
-		static final Outcome NOT_SENT = new Outcome(null, false);
+		static final Outcome JWT_NOT_SENT = new Outcome(null, false);
 
 		static Outcome verified(final Jwt jwt) {
 			return new Outcome(jwt, false);
@@ -197,27 +204,27 @@ public class JwtVerificationFilter extends OncePerRequestFilter {
 	}
 
 	/**
-	 * @return the verified JWT, {@link Outcome#NOT_SENT} or {@link Outcome#REJECTED}
+	 * @return the verified JWT, {@link Outcome#JWT_NOT_SENT} or {@link Outcome#REQUEST_REJECTED}
 	 */
 	private Outcome verify(final JwtVerifier verifier, final HttpServletRequest request, final HttpServletResponse response) throws IOException {
 		final var headerName = verifier.headerName();
 		final var jwt = request.getHeader(headerName);
 		if (!hasText(jwt)) {
 			if (!verifier.required()) {
-				return Outcome.NOT_SENT;
+				return Outcome.JWT_NOT_SENT;
 			}
 			reject(verifier, request, response, TITLE_MISSING, DETAIL_MISSING.formatted(headerName));
-			return Outcome.REJECTED;
+			return Outcome.REQUEST_REJECTED;
 		}
 
 		try {
 			// Some issuers encode the signature with standard Base64 instead of base64url; Nimbus decodes both
 			final var verified = verifier.jwtDecoder().decode(jwt);
-			final var identity = verifier.identifier();
-			if (identity != null && !hasText(verified.getClaimAsString(identity.claim()))) {
+			final var identity = verifier.identity();
+			if (identity != null && caller(verified, identity) == null) {
 				// Verified, but of no use: the service would go on with whoever X-Sent-By claims
 				reject(verifier, request, response, TITLE_INVALID, DETAIL_NAMES_NO_ONE.formatted(headerName, identity.claim()));
-				return Outcome.REJECTED;
+				return Outcome.REQUEST_REJECTED;
 			}
 			return Outcome.verified(verified);
 		} catch (final JwtValidationException e) {
@@ -239,7 +246,7 @@ public class JwtVerificationFilter extends OncePerRequestFilter {
 				writeProblem(response, SERVICE_UNAVAILABLE, TITLE_UNVERIFIED, DETAIL_KEYS_UNAVAILABLE.formatted(headerName));
 			}
 		}
-		return Outcome.REJECTED;
+		return Outcome.REQUEST_REJECTED;
 	}
 
 	/**

@@ -53,6 +53,47 @@ class IdentifierTest {
 	}
 
 	@Test
+	void getVerifiedGivesAnIdentifierThatIsVerified() {
+		final var identifier = Identifier.create().withType(AD_ACCOUNT).withValue("joe01doe").withVerified(true);
+
+		Identifier.set(identifier);
+
+		assertThat(Identifier.getVerified()).containsSame(identifier);
+	}
+
+	@Test
+	void getVerifiedGivesNothingForAnIdentifierThatIsOnlyClaimed() {
+		Identifier.set(Identifier.parse("joe01doe; type=adAccount"));
+
+		assertThat(Identifier.get()).isNotNull();
+		assertThat(Identifier.getVerified()).isEmpty();
+	}
+
+	@Test
+	void getVerifiedGivesNothingWithoutAnIdentifier() {
+		assertThat(Identifier.getVerified()).isEmpty();
+	}
+
+	/**
+	 * What a caller writes in a header can never make it verified, and what is sent on to the next service does not say
+	 * that it was: that service has to verify the caller for itself.
+	 */
+	@Test
+	void verifiedIsNeitherParsedFromNorWrittenToTheHeaderValue() {
+		assertThat(Identifier.parse("joe01doe; type=adAccount").isVerified()).isFalse();
+		assertThat(Identifier.parse("joe01doe; type=adAccount; verified=true")).isNull();
+		assertThat(Identifier.create().withType(AD_ACCOUNT).withValue("joe01doe").withVerified(true).toHeaderValue()).isEqualTo("joe01doe; type=adAccount");
+	}
+
+	@Test
+	void aVerifiedIdentifierIsNotEqualToOneThatOnlyClaimsTheSameName() {
+		final var claimed = Identifier.create().withType(AD_ACCOUNT).withValue("joe01doe");
+		final var verified = Identifier.create().withType(AD_ACCOUNT).withValue("joe01doe").withVerified(true);
+
+		assertThat(verified).isNotEqualTo(claimed).doesNotHaveSameHashCodeAs(claimed);
+	}
+
+	@Test
 	void setNullDoesNotPopulate() {
 		Identifier.set(null);
 

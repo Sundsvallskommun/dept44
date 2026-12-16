@@ -1,5 +1,6 @@
 package se.sundsvall.dept44.async;
 
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -50,6 +51,27 @@ class MdcTaskDecoratorTest {
 		assertThat(observedIdentifier.get()).isNotNull();
 		assertThat(observedIdentifier.get().getValue()).isEqualTo("joe001doe");
 		assertThat(observedIdentifier.get().getTypeString()).isEqualTo("adAccount");
+	}
+
+	/**
+	 * Code that runs on another thread has no request to ask, so whether the caller is verified has to travel with the
+	 * identifier.
+	 */
+	@Test
+	void propagatesWhetherTheIdentifierIsVerifiedToWorkerThread() throws InterruptedException {
+		Identifier.set(Identifier.create().withType(Identifier.Type.AD_ACCOUNT).withValue("joe001doe").withVerified(true));
+		final var observedVerified = new AtomicReference<Optional<Identifier>>();
+		final var verified = decorator.decorate(() -> observedVerified.set(Identifier.getVerified()));
+
+		Identifier.set(Identifier.parse("joe001doe; type=adAccount"));
+		final var observedClaimed = new AtomicReference<Optional<Identifier>>();
+		final var claimed = decorator.decorate(() -> observedClaimed.set(Identifier.getVerified()));
+
+		runOnNewThread(verified);
+		runOnNewThread(claimed);
+
+		assertThat(observedVerified.get()).map(Identifier::getValue).contains("joe001doe");
+		assertThat(observedClaimed.get()).isEmpty();
 	}
 
 	@Test

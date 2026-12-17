@@ -333,6 +333,19 @@ class JwtVerificationFilterTest {
 		assertThat(Identifier.get()).isSameAs(claimed);
 	}
 
+	@ParameterizedTest
+	@ValueSource(strings = {
+		"", " "
+	})
+	void verifierThatIsNotRequiredStillRejectsABlankHeader(final String jwt) throws Exception {
+		filter = new JwtVerificationFilter(List.of(), request -> true, List.of(), List.of(namingVerifier(false)), jsonMapper);
+
+		filter.doFilter(request("/things", jwt), response, chain);
+
+		verifyNoInteractions(jwtDecoderMock);
+		assertRejected(TITLE_MISSING, "Header 'x-gateway-jwt' is missing");
+	}
+
 	@Test
 	void verifierThatIsNotRequiredStillRejectsAJwtThatDoesNotVerify() throws Exception {
 		filter = new JwtVerificationFilter(List.of(), request -> true, List.of(), List.of(namingVerifier(false)), jsonMapper);

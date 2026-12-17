@@ -209,10 +209,12 @@ public class JwtVerificationFilter extends OncePerRequestFilter {
 	private Outcome verify(final JwtVerifier verifier, final HttpServletRequest request, final HttpServletResponse response) throws IOException {
 		final var headerName = verifier.headerName();
 		final var jwt = request.getHeader(headerName);
+		if (jwt == null && !verifier.required()) {
+			return Outcome.JWT_NOT_SENT;
+		}
 		if (!hasText(jwt)) {
-			if (!verifier.required()) {
-				return Outcome.JWT_NOT_SENT;
-			}
+			// A blank header of a verifier that is not required is rejected too: a caller that sends the header means to be
+			// verified, and would otherwise go on as whoever X-Sent-By claims
 			reject(verifier, request, response, TITLE_MISSING, DETAIL_MISSING.formatted(headerName));
 			return Outcome.REQUEST_REJECTED;
 		}

@@ -180,7 +180,7 @@ value that can change and must not be used for authorization. A claim that holds
 list, is not turned into one: the JWT is rejected with `401`, as is one where the claim is missing or blank.
 
 With `required: false` a request without the header is not verified by that verifier, and its `Identifier` is still
-the one from `X-Sent-By`. That keeps callers that can't send the JWT working, and means the service must decide which
+the one from `X-Sent-By`. A header that is sent but blank is rejected with `401`, as one that does not verify is. That keeps callers that can't send the JWT working, and means the service must decide which
 callers it still takes at their word. The `Identifier` says which of the two it is:
 
 ```java

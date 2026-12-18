@@ -13,8 +13,10 @@ public final class LogUtils {
 	 * <p>
 	 * This method performs the following transformations on the input string:
 	 * <ul>
-	 * <li>Replaces newline ({@code \n}) and carriage return ({@code \r}) characters with spaces.</li>
-	 * <li>Removes all non-printable ASCII characters (characters outside the range 0x20 to 0x7E).</li>
+	 * <li>Replaces newline ({@code \n}), carriage return ({@code \r}), next line (U+0085), line separator (U+2028) and
+	 * paragraph separator (U+2029) characters with spaces.</li>
+	 * <li>Removes all Unicode control characters (category Cc) and format characters (category Cf), such as
+	 * bidirectional overrides and zero-width characters. Letters outside ASCII, such as å, ä and ö, are kept.</li>
 	 * <li>Removes percent signs ({@code %}) and backslashes ({@code \}) to prevent log injection or formatting issues.</li>
 	 * </ul>
 	 * 
@@ -33,10 +35,10 @@ public final class LogUtils {
 	public static String sanitizeForLogging(String input) {
 		return Optional.ofNullable(input)
 			.map(string -> string
-				// Replace all newlines and carriage returns with spaces.
-				.replaceAll("[\\r\\n]", " ")
-				// Remove all non-printable ASCII characters.
-				.replaceAll("[^\\x20-\\x7E]", "")
+				// Replace all line breaks with spaces.
+				.replaceAll("[\\r\\n\\u0085\\u2028\\u2029]", " ")
+				// Remove all Unicode control and format characters.
+				.replaceAll("[\\p{Cc}\\p{Cf}]", "")
 				// Escape or remove other potentially harmful characters.
 				.replaceAll("[%\\\\]", ""))
 			.orElse(null);

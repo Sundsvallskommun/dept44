@@ -434,7 +434,8 @@ publish and a publish through a `RabbitTemplate` are not logged.
 
 The message ids, the routing key and the cause go through dept44's `LogUtils.sanitizeForLogging`, and so does the
 publisher's line. Each line stays one line, and a producer cannot forge a line with a line break in a message id.
-Sanitizing also drops `%`, `\` and every character outside printable ASCII, å, ä and ö too. A delivery count that is
+Sanitizing also drops `%`, `\` and control and format characters, such as a tab or a right-to-left override, but keeps
+letters outside ASCII, such as å, ä and ö. A delivery count that is
 not a number, as a producer may set it, is logged as 0. The stack trace Spring AMQP's error handler logs is not
 sanitized.
 

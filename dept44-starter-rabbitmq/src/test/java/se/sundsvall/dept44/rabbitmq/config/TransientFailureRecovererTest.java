@@ -222,7 +222,7 @@ class TransientFailureRecovererTest {
 		assertThatExceptionOfType(ListenerExecutionFailedException.class).isThrownBy(() -> recoverer.recover(message, failure));
 
 		assertThat(output).contains("Rejecting message message-id Forged line from queue queue, for the queue to dead-letter: "
-			+ "java.lang.IllegalStateException: Cannot read the value  at [Source: rende]")
+			+ "java.lang.IllegalStateException: Cannot read the value  at [Source: ärende]")
 			.doesNotContain("\nForged line")
 			.doesNotContain("\n at [Source");
 	}

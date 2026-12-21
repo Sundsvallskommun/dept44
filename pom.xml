@@ -467,6 +467,7 @@
 									not do it, since the release sets -Dcentral.skipPublishing=false for every module -->
 							<excludeArtifacts>
 								<artifact>dept44-benchmarks</artifact>
+								<artifact>dept44-example</artifact>
 							</excludeArtifacts>
 						</configuration>
 					</plugin>

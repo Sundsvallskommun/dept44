@@ -54,6 +54,7 @@ public class Identifier {
 	private Type type;
 	private String typeString;
 	private String value;
+	private boolean verified;
 
 	public static Identifier create() {
 		return new Identifier();
@@ -100,6 +101,29 @@ public class Identifier {
 	}
 
 	/**
+	 * Whether the identifier was established by something the service has verified, such as a signed JWT, and not by
+	 * what the caller says of itself in {@code X-Sent-By}. It is never set by {@link #parse(String)} and is not part of
+	 * {@link #toHeaderValue()}: the next service is told who the caller is, and has to verify that for itself.
+	 * <p>
+	 * It is part of {@link #equals(Object)}: a caller that is verified is not equal to one that only claims the same
+	 * name.
+	 *
+	 * @return {@code true} if the identifier is verified, {@code false} if it is only claimed
+	 */
+	public boolean isVerified() {
+		return verified;
+	}
+
+	public void setVerified(boolean verified) {
+		this.verified = verified;
+	}
+
+	public Identifier withVerified(boolean verified) {
+		setVerified(verified);
+		return this;
+	}
+
+	/**
 	 * Sets the given {@link Identifier} instance into the thread-local context and populates the MDC with the
 	 * {@code sent_by} and {@code sent_by_type} keys, so the identity is included in all log records.
 	 * <p>
@@ -126,6 +150,17 @@ public class Identifier {
 	 */
 	public static Identifier get() {
 		return THREAD_LOCAL_INSTANCE.get();
+	}
+
+	/**
+	 * Retrieves the current {@link Identifier} instance only if it is {@link #isVerified() verified}. For a decision
+	 * that must not rest on what a caller says of itself: an identifier read from {@code X-Sent-By} is never returned.
+	 * Wherever the identifier travels with the context, such as to the thread of an {@code @Async} method, this does too.
+	 *
+	 * @return the current {@link Identifier} instance if it is verified, otherwise empty
+	 */
+	public static Optional<Identifier> getVerified() {
+		return Optional.ofNullable(THREAD_LOCAL_INSTANCE.get()).filter(Identifier::isVerified);
 	}
 
 	/**
@@ -216,7 +251,7 @@ public class Identifier {
 
 	@Override
 	public int hashCode() {
-		return Objects.hash(type, typeString, value);
+		return Objects.hash(type, typeString, value, verified);
 	}
 
 	@Override
@@ -231,12 +266,12 @@ public class Identifier {
 			return false;
 		}
 		Identifier other = (Identifier) obj;
-		return type == other.type && Objects.equals(typeString, other.typeString) && Objects.equals(value, other.value);
+		return type == other.type && Objects.equals(typeString, other.typeString) && Objects.equals(value, other.value) && verified == other.verified;
 	}
 
 	@Override
 	public String toString() {
-		return "Identifier [type=" + type + ", typeString=" + typeString + ", value=" + value + "]";
+		return "Identifier [type=" + type + ", typeString=" + typeString + ", value=" + value + ", verified=" + verified + "]";
 	}
 
 	public enum Type {

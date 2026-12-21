@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.server.PathContainer;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.web.util.pattern.PathPattern;
+import se.sundsvall.dept44.jwtverification.JwtVerificationProperties.Identity;
 
 /**
  * One JWT that {@link JwtVerificationFilter} verifies.
@@ -17,8 +18,10 @@ import org.springframework.web.util.pattern.PathPattern;
  * @param excludedPaths paths this verifier does not check, on top of the ones no verifier checks
  * @param jwtDecoder    verifies the signature and expiry
  * @param keySource     the decoder's key source, closed with the filter to stop its refresh thread
+ * @param required      whether a request without the header is rejected
+ * @param identity      the claim that names the caller, or {@code null} if the JWT names no one
  */
-public record JwtVerifier(String name, String headerName, List<PathPattern> excludedPaths, JwtDecoder jwtDecoder, Closeable keySource) {
+public record JwtVerifier(String name, String headerName, List<PathPattern> excludedPaths, JwtDecoder jwtDecoder, Closeable keySource, boolean required, Identity identity) {
 
 	private static final Logger LOGGER = LoggerFactory.getLogger(JwtVerifier.class);
 

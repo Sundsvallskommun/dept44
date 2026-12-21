@@ -160,7 +160,7 @@ class JwtVerificationDecodersTest {
 
 	@Test
 	void longTimeoutsLengthenTheCache() {
-		final var verifier = new Verifier("x-gateway-jwt", List.of("https://gateway.example/jwks"), null, List.of(), List.of(), List.of(SignatureAlgorithm.RS256), Duration.ofMinutes(1), Duration.ofMinutes(2));
+		final var verifier = new Verifier("x-gateway-jwt", List.of("https://gateway.example/jwks"), null, List.of(), List.of(), List.of(SignatureAlgorithm.RS256), Duration.ofMinutes(1), Duration.ofMinutes(2), true, null);
 
 		final var timing = JwtVerificationDecoders.Timing.of(verifier);
 
@@ -332,13 +332,13 @@ class JwtVerificationDecodersTest {
 	}
 
 	private JwtDecoder issuerDecoder() {
-		final var verifier = new Verifier("x-jwt-ad", List.of(url(internalGateway)), OUR_ISSUER, List.of(), List.of(), List.of(SignatureAlgorithm.RS256), Duration.ofSeconds(5), Duration.ofSeconds(10));
+		final var verifier = new Verifier("x-jwt-ad", List.of(url(internalGateway)), OUR_ISSUER, List.of(), List.of(), List.of(SignatureAlgorithm.RS256), Duration.ofSeconds(5), Duration.ofSeconds(10), true, null);
 		return JwtVerificationDecoders.create("ad", verifier).jwtDecoder();
 	}
 
 	private JwtDecoder audienceDecoder() {
 		final var verifier = new Verifier("x-jwt-ad", List.of(url(internalGateway)), null, List.of("our-app-id", "api://our-app"), List.of(), List.of(SignatureAlgorithm.RS256),
-			Duration.ofSeconds(5), Duration.ofSeconds(10));
+			Duration.ofSeconds(5), Duration.ofSeconds(10), true, null);
 		return JwtVerificationDecoders.create("ad", verifier).jwtDecoder();
 	}
 
@@ -390,7 +390,7 @@ class JwtVerificationDecodersTest {
 	}
 
 	private static Verifier verifier(final List<SignatureAlgorithm> algorithms, final String... jwkSetUris) {
-		return new Verifier("x-gateway-jwt", List.of(jwkSetUris), null, List.of(), List.of(), algorithms, Duration.ofSeconds(5), Duration.ofSeconds(10));
+		return new Verifier("x-gateway-jwt", List.of(jwkSetUris), null, List.of(), List.of(), algorithms, Duration.ofSeconds(5), Duration.ofSeconds(10), true, null);
 	}
 
 	private static RSAKey rsaKey(final String keyId) {

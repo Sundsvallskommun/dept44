@@ -13,6 +13,7 @@ import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.zalando.logbook.HeaderFilter;
 import org.zalando.logbook.HttpHeaders;
+import se.sundsvall.dept44.support.Identifier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static se.sundsvall.dept44.jwtverification.JwtVerificationConfiguration.FILTER_NAME;
@@ -24,6 +25,10 @@ class JwtVerificationConfigurationTest {
 	private static final String ENABLED = PREFIX + "enabled=true";
 	private static final String HEADER_NAME = PREFIX + "verifiers.gateway.header-name=x-gateway-jwt";
 	private static final String JWK_SET_URI = PREFIX + "verifiers.gateway.jwk-set-uris[0]=https://gateway.example/jwks";
+	private static final String PERSON_HEADER_NAME = PREFIX + "verifiers.person.header-name=x-jwt-ad";
+	private static final String PERSON_JWK_SET_URI = PREFIX + "verifiers.person.jwk-set-uris[0]=https://idp.example/keys";
+	private static final String PERSON_ISSUER = PREFIX + "verifiers.person.issuer=https://idp.example";
+	private static final String PERSON_AUDIENCE = PREFIX + "verifiers.person.audiences[0]=this-service";
 
 	private final WebApplicationContextRunner contextRunner = new WebApplicationContextRunner()
 		.withConfiguration(AutoConfigurations.of(JacksonAutoConfiguration.class, DispatcherServletAutoConfiguration.class, JwtVerificationConfiguration.class));
@@ -114,6 +119,124 @@ class JwtVerificationConfigurationTest {
 				assertThat(verifiers.get("other").excludedPaths()).containsExactly("/gateway-only/**");
 				assertThat(verifiers.get("other").issuer()).isEqualTo("https://login.microsoftonline.com/our-tenant/v2.0");
 				assertThat(verifiers.get("other").audiences()).containsExactly("our-app-id", "api://our-app");
+			});
+	}
+
+	@Test
+	void verifierIsRequiredAndNamesNoOneByDefault() {
+		contextRunner
+			.withPropertyValues(ENABLED, HEADER_NAME, JWK_SET_URI)
+			.run(context -> {
+				final var verifier = context.getBean(JwtVerificationProperties.class).verifiers().get("gateway");
+				assertThat(verifier.required()).isTrue();
+				assertThat(verifier.identity()).isNull();
+			});
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {
+		"adAccount", "AD_ACCOUNT", "ad-account"
+	})
+	void verifierThatIsNotRequiredAndNamesTheCaller(final String type) {
+		contextRunner
+			.withPropertyValues(ENABLED, HEADER_NAME, JWK_SET_URI, PERSON_HEADER_NAME, PERSON_JWK_SET_URI, PERSON_ISSUER, PERSON_AUDIENCE,
+				PREFIX + "verifiers.person.required=false",
+				PREFIX + "verifiers.person.identity.claim=preferred_username",
+				PREFIX + "verifiers.person.identity.type=" + type)
+			.run(context -> {
+				assertThat(context).hasNotFailed();
+				final var verifier = context.getBean(JwtVerificationProperties.class).verifiers().get("person");
+				assertThat(verifier.required()).isFalse();
+				assertThat(verifier.identity().claim()).isEqualTo("preferred_username");
+				assertThat(verifier.identity().type()).isEqualTo(Identifier.Type.AD_ACCOUNT);
+			});
+	}
+
+	@Test
+	void identityIsAnAdAccountByDefault() {
+		contextRunner
+			.withPropertyValues(ENABLED, PERSON_HEADER_NAME, PERSON_JWK_SET_URI, PERSON_ISSUER, PERSON_AUDIENCE, PREFIX + "verifiers.person.identity.claim=preferred_username")
+			.run(context -> {
+				assertThat(context).hasNotFailed();
+				final var verifier = context.getBean(JwtVerificationProperties.class).verifiers().get("person");
+				assertThat(verifier.required()).isTrue();
+				assertThat(verifier.identity().type()).isEqualTo(Identifier.Type.AD_ACCOUNT);
+			});
+	}
+
+	@Test
+	void identityWithoutClaimStopsStartup() {
+		contextRunner
+			.withPropertyValues(ENABLED, PERSON_HEADER_NAME, PERSON_JWK_SET_URI, PREFIX + "verifiers.person.identity.type=adAccount")
+			.run(context -> {
+				assertThat(context).hasFailed();
+				assertThat(context.getStartupFailure()).hasStackTraceContaining("claim");
+			});
+	}
+
+	@Test
+	void customIdentityTypeStopsStartup() {
+		contextRunner
+			.withPropertyValues(ENABLED, PERSON_HEADER_NAME, PERSON_JWK_SET_URI,
+				PREFIX + "verifiers.person.identity.claim=preferred_username",
+				PREFIX + "verifiers.person.identity.type=custom")
+			.run(context -> {
+				assertThat(context).hasFailed();
+				assertThat(context.getStartupFailure()).hasStackTraceContaining("identity.type must not be CUSTOM");
+			});
+	}
+
+	/**
+	 * With a claim that names the caller the verifier authenticates, and a valid signature is not enough for that:
+	 * keys can be shared between issuers, as between the tenants of Entra ID.
+	 */
+	@Test
+	void identityWithoutIssuerStopsStartup() {
+		contextRunner
+			.withPropertyValues(ENABLED, PERSON_HEADER_NAME, PERSON_JWK_SET_URI, PERSON_AUDIENCE, PREFIX + "verifiers.person.identity.claim=preferred_username")
+			.run(context -> {
+				assertThat(context).hasFailed();
+				assertThat(context.getStartupFailure()).hasStackTraceContaining("verifiers.person.issuer must be set, since the verifier names the caller");
+			});
+	}
+
+	/**
+	 * Without an audience a JWT the identity provider issued for another service would name the caller here too.
+	 */
+	@Test
+	void identityWithoutAudiencesStopsStartup() {
+		contextRunner
+			.withPropertyValues(ENABLED, PERSON_HEADER_NAME, PERSON_JWK_SET_URI, PERSON_ISSUER, PREFIX + "verifiers.person.identity.claim=preferred_username")
+			.run(context -> {
+				assertThat(context).hasFailed();
+				assertThat(context.getStartupFailure()).hasStackTraceContaining("verifiers.person.audiences must be set, since the verifier names the caller");
+			});
+	}
+
+	/**
+	 * {@code audiences: ${AUDIENCES:}} with the variable unset is an empty list, which for any other verifier turns the
+	 * audience check off without a word.
+	 */
+	@Test
+	void identityWithAudiencesLeftEmptyStopsStartup() {
+		contextRunner
+			.withPropertyValues(ENABLED, PERSON_HEADER_NAME, PERSON_JWK_SET_URI, PERSON_ISSUER, PREFIX + "verifiers.person.audiences=",
+				PREFIX + "verifiers.person.identity.claim=preferred_username")
+			.run(context -> {
+				assertThat(context).hasFailed();
+				assertThat(context.getStartupFailure()).hasStackTraceContaining("verifiers.person.audiences must be set, since the verifier names the caller");
+			});
+	}
+
+	@Test
+	void twoVerifiersThatNameTheCallerStopStartup() {
+		contextRunner
+			.withPropertyValues(ENABLED, HEADER_NAME, JWK_SET_URI, PERSON_HEADER_NAME, PERSON_JWK_SET_URI,
+				PREFIX + "verifiers.gateway.identity.claim=sub",
+				PREFIX + "verifiers.person.identity.claim=preferred_username")
+			.run(context -> {
+				assertThat(context).hasFailed();
+				assertThat(context.getStartupFailure()).hasStackTraceContaining("only one verifier can name the caller");
 			});
 	}
 

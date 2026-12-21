@@ -4,6 +4,9 @@ import com.nimbusds.jose.jwk.source.RateLimitReachedException;
 import java.io.Closeable;
 import java.io.IOException;
 import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -22,6 +25,8 @@ import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.security.oauth2.jwt.JwtValidationException;
 import org.springframework.web.util.pattern.PathPattern;
 import org.springframework.web.util.pattern.PathPatternParser;
+import se.sundsvall.dept44.jwtverification.JwtVerificationProperties.Identity;
+import se.sundsvall.dept44.support.Identifier;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -37,6 +42,8 @@ import static se.sundsvall.dept44.jwtverification.JwtVerificationFilter.DETAIL_K
 import static se.sundsvall.dept44.jwtverification.JwtVerificationFilter.TITLE_INVALID;
 import static se.sundsvall.dept44.jwtverification.JwtVerificationFilter.TITLE_MISSING;
 import static se.sundsvall.dept44.jwtverification.JwtVerificationFilter.TITLE_UNVERIFIED;
+import static se.sundsvall.dept44.jwtverification.JwtVerificationFilter.jwtAttribute;
+import static se.sundsvall.dept44.support.Identifier.Type.AD_ACCOUNT;
 
 @ExtendWith(MockitoExtension.class)
 class JwtVerificationFilterTest {
@@ -47,6 +54,7 @@ class JwtVerificationFilterTest {
 	private static final String OTHER_JWT = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJvdGhlciJ9.b3RoZXI";
 	private static final String MISSING_DETAIL = "Header 'x-gateway-jwt' is missing";
 	private static final Closeable NO_KEY_SOURCE = () -> {};
+	private static final String CLAIM = "preferred_username";
 
 	@Mock
 	private JwtDecoder jwtDecoderMock;
@@ -67,6 +75,11 @@ class JwtVerificationFilterTest {
 	@BeforeEach
 	void setUp() {
 		filter = new JwtVerificationFilter(patterns("/", "/actuator/**"), request -> builtInEndpoint, patterns("/callback/**"), List.of(verifier()), jsonMapper);
+	}
+
+	@AfterEach
+	void tearDown() {
+		Identifier.remove();
 	}
 
 	@Test
@@ -133,7 +146,7 @@ class JwtVerificationFilterTest {
 		final var failingKeySource = mock(Closeable.class);
 		doThrow(new IOException("closed")).when(failingKeySource).close();
 		filter = new JwtVerificationFilter(List.of(), request -> true, List.of(),
-			List.of(new JwtVerifier("a", HEADER_NAME, List.of(), jwtDecoderMock, failingKeySource), new JwtVerifier("b", OTHER_HEADER_NAME, List.of(), otherJwtDecoderMock, keySource)), jsonMapper);
+			List.of(verifier("a", HEADER_NAME, List.of(), jwtDecoderMock, failingKeySource), verifier("b", OTHER_HEADER_NAME, List.of(), otherJwtDecoderMock, keySource)), jsonMapper);
 
 		filter.destroy();
 
@@ -266,7 +279,7 @@ class JwtVerificationFilterTest {
 
 	@Test
 	void verifierExclusionsSkipOnlyThatVerifier() throws Exception {
-		final var other = new JwtVerifier("other", OTHER_HEADER_NAME, patterns("/gateway-only/**"), otherJwtDecoderMock, NO_KEY_SOURCE);
+		final var other = verifier("other", OTHER_HEADER_NAME, patterns("/gateway-only/**"), otherJwtDecoderMock, NO_KEY_SOURCE);
 		filter = new JwtVerificationFilter(List.of(), request -> true, List.of(), List.of(verifier(), other), jsonMapper);
 		when(jwtDecoderMock.decode(JWT)).thenReturn(jwtMock);
 
@@ -278,7 +291,7 @@ class JwtVerificationFilterTest {
 
 	@Test
 	void verifierExclusionsDoNotSkipTheOthers() throws Exception {
-		final var excluding = new JwtVerifier("gateway", HEADER_NAME, patterns("/callback/**"), jwtDecoderMock, NO_KEY_SOURCE);
+		final var excluding = verifier("gateway", HEADER_NAME, patterns("/callback/**"), jwtDecoderMock, NO_KEY_SOURCE);
 		filter = new JwtVerificationFilter(List.of(), request -> true, List.of(), List.of(excluding, otherVerifier()), jsonMapper);
 
 		filter.doFilter(request("/callback/x", null), response, chain);
@@ -287,12 +300,149 @@ class JwtVerificationFilterTest {
 		assertRejected(TITLE_MISSING, "Header 'x-other-jwt' is missing");
 	}
 
+	@Test
+	void verifiedJwtIsHandedToTheServiceAndLeavesTheClaimedCallerAlone() throws Exception {
+		final var claimed = Identifier.parse("someone; type=adAccount");
+		Identifier.set(claimed);
+		when(jwtDecoderMock.decode(JWT)).thenReturn(jwtMock);
+		final var request = request("/things", JWT);
+		final var seen = new AtomicReference<Identifier>();
+
+		filter.doFilter(request, response, (req, res) -> seen.set(Identifier.get()));
+
+		assertThat(request.getAttribute(jwtAttribute("gateway"))).isSameAs(jwtMock);
+		assertThat(seen.get()).isSameAs(claimed);
+		assertThat(seen.get().isVerified()).isFalse();
+		assertThat(Identifier.get()).isSameAs(claimed);
+	}
+
+	@Test
+	void verifierThatIsNotRequiredLetsARequestWithoutItsHeaderThrough() throws Exception {
+		filter = new JwtVerificationFilter(List.of(), request -> true, List.of(), List.of(namingVerifier(false)), jsonMapper);
+		final var claimed = Identifier.parse("someone; type=adAccount");
+		Identifier.set(claimed);
+		final var request = request("/things", null);
+		final var seenVerified = new AtomicReference<Optional<Identifier>>();
+
+		filter.doFilter(request, response, (req, res) -> seenVerified.set(Identifier.getVerified()));
+
+		verifyNoInteractions(jwtDecoderMock);
+		assertThat(request.getAttribute(jwtAttribute("person"))).isNull();
+		// The caller is still the one that was claimed, and is not taken for a verified one
+		assertThat(seenVerified.get()).isEmpty();
+		assertThat(Identifier.get()).isSameAs(claimed);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {
+		"", " "
+	})
+	void verifierThatIsNotRequiredStillRejectsABlankHeader(final String jwt) throws Exception {
+		filter = new JwtVerificationFilter(List.of(), request -> true, List.of(), List.of(namingVerifier(false)), jsonMapper);
+
+		filter.doFilter(request("/things", jwt), response, chain);
+
+		verifyNoInteractions(jwtDecoderMock);
+		assertRejected(TITLE_MISSING, "Header 'x-gateway-jwt' is missing");
+	}
+
+	@Test
+	void verifierThatIsNotRequiredStillRejectsAJwtThatDoesNotVerify() throws Exception {
+		filter = new JwtVerificationFilter(List.of(), request -> true, List.of(), List.of(namingVerifier(false)), jsonMapper);
+		when(jwtDecoderMock.decode(JWT)).thenThrow(new BadJwtException("Signed JWT rejected: Invalid signature"));
+
+		filter.doFilter(request("/things", JWT), response, chain);
+
+		assertRejected(TITLE_UNVERIFIED, "Signed JWT rejected: Invalid signature");
+	}
+
+	@Test
+	void verifiedJwtNamesTheCallerInPlaceOfTheClaimedOne() throws Exception {
+		filter = new JwtVerificationFilter(List.of(), request -> true, List.of(), List.of(namingVerifier(true)), jsonMapper);
+		Identifier.set(Identifier.parse("someone-else; type=adAccount"));
+		when(jwtDecoderMock.decode(JWT)).thenReturn(jwtMock);
+		when(jwtMock.getClaim(CLAIM)).thenReturn(" joe01doe ");
+		final var request = request("/things", JWT);
+		final var seen = new AtomicReference<Identifier>();
+
+		filter.doFilter(request, response, (req, res) -> seen.set(Identifier.get()));
+
+		assertThat(seen.get()).isEqualTo(Identifier.create().withType(AD_ACCOUNT).withValue("joe01doe").withVerified(true));
+		assertThat(seen.get().toHeaderValue()).isEqualTo("joe01doe; type=adAccount");
+		assertThat(request.getAttribute(jwtAttribute("person"))).isSameAs(jwtMock);
+		// Cleared here too, for a service without dept44's identifier filter in front
+		assertThat(Identifier.get()).isNull();
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {
+		"", " "
+	})
+	void verifiedJwtThatNamesNoOneIsRejected(final String claim) throws Exception {
+		filter = new JwtVerificationFilter(List.of(), request -> true, List.of(), List.of(namingVerifier(true)), jsonMapper);
+		when(jwtDecoderMock.decode(JWT)).thenReturn(jwtMock);
+		when(jwtMock.getClaim(CLAIM)).thenReturn(claim);
+
+		filter.doFilter(request("/things", JWT), response, chain);
+
+		assertRejected(TITLE_INVALID, "The JWT in header 'x-gateway-jwt' does not name the caller: claim 'preferred_username' is missing, blank or not a string");
+	}
+
+	@Test
+	void verifiedJwtWithoutTheClaimIsRejected() throws Exception {
+		filter = new JwtVerificationFilter(List.of(), request -> true, List.of(), List.of(namingVerifier(true)), jsonMapper);
+		when(jwtDecoderMock.decode(JWT)).thenReturn(jwtMock);
+
+		filter.doFilter(request("/things", JWT), response, chain);
+
+		assertRejected(TITLE_INVALID, "The JWT in header 'x-gateway-jwt' does not name the caller: claim 'preferred_username' is missing, blank or not a string");
+	}
+
+	@Test
+	void callerIsNotNamedWhenALaterVerifierRejects() throws Exception {
+		filter = new JwtVerificationFilter(List.of(), request -> true, List.of(), List.of(namingVerifier(true), otherVerifier()), jsonMapper);
+		when(jwtDecoderMock.decode(JWT)).thenReturn(jwtMock);
+		when(jwtMock.getClaim(CLAIM)).thenReturn("joe01doe");
+		final var request = request("/things", JWT);
+
+		filter.doFilter(request, response, chain);
+
+		assertRejected(TITLE_MISSING, "Header 'x-other-jwt' is missing");
+		assertThat(Identifier.get()).isNull();
+		assertThat(request.getAttribute(jwtAttribute("person"))).isNull();
+	}
+
 	private JwtVerifier verifier() {
-		return new JwtVerifier("gateway", HEADER_NAME, List.of(), jwtDecoderMock, NO_KEY_SOURCE);
+		return verifier("gateway", HEADER_NAME, List.of(), jwtDecoderMock, NO_KEY_SOURCE);
+	}
+
+	/**
+	 * A claim that is not a string is a claim that is set up wrong. Turned into a string, a list would name a caller
+	 * that does not exist.
+	 */
+	@Test
+	void verifiedJwtWhoseClaimIsNotAStringIsRejected() throws Exception {
+		filter = new JwtVerificationFilter(List.of(), request -> true, List.of(), List.of(namingVerifier(true)), jsonMapper);
+		when(jwtDecoderMock.decode(JWT)).thenReturn(jwtMock);
+		when(jwtMock.getClaim(CLAIM)).thenReturn(List.of("joe01doe", "jane11dane"));
+
+		filter.doFilter(request("/things", JWT), response, chain);
+
+		assertRejected(TITLE_INVALID, "The JWT in header 'x-gateway-jwt' does not name the caller: claim 'preferred_username' is missing, blank or not a string");
+		assertThat(Identifier.get()).isNull();
+	}
+
+	/** A verifier every request must pass, whose JWT names no one. */
+	private static JwtVerifier verifier(final String name, final String headerName, final List<PathPattern> excludedPaths, final JwtDecoder jwtDecoder, final Closeable keySource) {
+		return new JwtVerifier(name, headerName, excludedPaths, jwtDecoder, keySource, true, null);
+	}
+
+	private JwtVerifier namingVerifier(final boolean required) {
+		return new JwtVerifier("person", HEADER_NAME, List.of(), jwtDecoderMock, NO_KEY_SOURCE, required, new Identity(CLAIM, AD_ACCOUNT));
 	}
 
 	private JwtVerifier otherVerifier() {
-		return new JwtVerifier("other", OTHER_HEADER_NAME, List.of(), otherJwtDecoderMock, NO_KEY_SOURCE);
+		return verifier("other", OTHER_HEADER_NAME, List.of(), otherJwtDecoderMock, NO_KEY_SOURCE);
 	}
 
 	private void assertRejected(final String title, final String detail) throws Exception {
